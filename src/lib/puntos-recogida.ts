@@ -1,14 +1,14 @@
 import { HORAS_APARTADO } from '@/lib/existencia';
 import { db } from '@/lib/db';
-import type { PuntoRecogida } from '@/lib/puntos-gas';
+import { vendeProducto, type PuntoRecogida } from '@/lib/puntos-gas';
 
 // Puntos de recogida de las balitas de gas, editables desde el panel
 // (Tienda → Puntos de recogida). Se guardan como JSON en Config.
 const CLAVE = 'puntos_recogida';
 
-// Puntos de Holguín (pedido del 2026-12-04). Precio propio: 86.99 USD en la
-// plataforma; 90 USD en efectivo en el punto (informativo). Empiezan con 0
-// balitas: el administrador las añade en el panel "Puntos gas".
+// Puntos de Holguín (pedido del 2026-12-04). Solo venden la balita SIN
+// recambio (se asigna en asignarBalitasAPuntos); 90 USD en efectivo en el punto
+// (informativo). Empiezan con 0 balitas: el administrador las añade en "Puntos gas".
 export const PUNTOS_HOLGUIN: PuntoRecogida[] = [
   {
     id: 'banes',
@@ -16,7 +16,6 @@ export const PUNTOS_HOLGUIN: PuntoRecogida[] = [
     lugar: 'Calle Fondo Taller Minaz entre Tráfico y Mamey, Banes, Holguín',
     activo: true,
     existencia: 0,
-    precio: 86.99,
     precioEfectivo: 90,
   },
   {
@@ -25,7 +24,6 @@ export const PUNTOS_HOLGUIN: PuntoRecogida[] = [
     lugar: 'Villa Nueva, Holguín, Holguín',
     activo: false,
     existencia: 0,
-    precio: 86.99,
     precioEfectivo: 90,
   },
 ];
@@ -77,11 +75,42 @@ async function agregarPuntosHolguin() {
   holguinRevisado = true;
 }
 
+// 2026-12-05: cada balita solo en sus puntos. Con recambio (CON ENTREGA DE VACÍO)
+// en los puntos de La Habana; sin recambio (SIN ENTREGA DE VACÍO) en Holguín, y
+// esa balita se vuelve a mostrar en la tienda. Una sola vez; luego lo cambia el panel.
+const MARCA_PRODUCTOS = 'puntos_balitas_por_punto';
+let productosRevisado = false;
+async function asignarBalitasAPuntos() {
+  if (productosRevisado) return;
+  if (!(await db.config.findUnique({ where: { clave: MARCA_PRODUCTOS } }))) {
+    const balitas = await db.tiendaProduct.findMany({ where: { categoria: { in: ['gas', 'combustible'] } }, select: { id: true, nombre: true } });
+    const con = balitas.filter((b) => /CON ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id);
+    const sin = balitas.filter((b) => /SIN ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id);
+    const holguin = new Set(PUNTOS_HOLGUIN.map((h) => h.id));
+    // jsonb por punto: Holguín → sin recambio; el resto → con recambio. Se quita el precio por punto.
+    await db.$executeRawUnsafe(
+      `UPDATE "Config" SET "valor" = (
+         SELECT COALESCE(jsonb_agg(
+           jsonb_set(e - 'precio', '{productos}', CASE WHEN e->>'id' = ANY($1::text[]) THEN $2::jsonb ELSE $3::jsonb END)
+           ORDER BY ord), '[]'::jsonb)::text
+         FROM jsonb_array_elements("valor"::jsonb) WITH ORDINALITY AS t(e, ord))
+       WHERE "clave" = '${CLAVE}'`,
+      [...holguin],
+      JSON.stringify(sin),
+      JSON.stringify(con)
+    );
+    if (sin.length) await db.tiendaProduct.updateMany({ where: { id: { in: sin } }, data: { activo: true } });
+    await db.config.upsert({ where: { clave: MARCA_PRODUCTOS }, update: {}, create: { clave: MARCA_PRODUCTOS, valor: new Date().toISOString() } });
+  }
+  productosRevisado = true;
+}
+
 export async function leerPuntos(): Promise<PuntoRecogida[]> {
   try {
     await agregarPuntosHolguin();
+    await asignarBalitasAPuntos();
   } catch (e) {
-    console.error('[puntos] No se pudieron añadir los puntos de Holguín:', e instanceof Error ? e.message : e);
+    console.error('[puntos] No se pudieron preparar los puntos:', e instanceof Error ? e.message : e);
   }
   return (await leerGuardados()) || PUNTOS_INICIALES;
 }
@@ -135,12 +164,14 @@ async function apartadasPorPunto(): Promise<Map<string, number>> {
 }
 
 /**
- * Balitas a la venta en la tienda: la suma de lo que queda en los puntos activos.
- * null si algún punto activo no lleva control (entonces manda la existencia del producto).
+ * Balitas de un producto a la venta: la suma de lo que queda en los puntos activos
+ * que venden esa balita. 0 si ningún punto activo la vende.
+ * null si alguno de esos puntos no lleva control (entonces manda la existencia del producto).
  */
-export async function totalBalitasEnPuntos(): Promise<number | null> {
-  const activos = (await leerPuntosDisponibles()).filter((p) => p.activo);
-  if (!activos.length || activos.some((p) => typeof p.existencia !== 'number')) return null;
+export async function totalBalitasEnPuntos(productoId: number, puntos?: PuntoRecogida[]): Promise<number | null> {
+  const activos = (puntos || (await leerPuntosDisponibles())).filter((p) => p.activo && vendeProducto(p, productoId));
+  if (!activos.length) return 0;
+  if (activos.some((p) => typeof p.existencia !== 'number')) return null;
   return activos.reduce((s, p) => s + (p.existencia as number), 0);
 }
 

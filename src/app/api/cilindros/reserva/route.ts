@@ -16,7 +16,7 @@ import {
 import { db } from '@/lib/db';
 import { getCliente, respuestaSinRegistro } from '@/lib/cliente-auth';
 import { leerPuntosDisponibles } from '@/lib/puntos-recogida';
-import { esBalitaGas, precioBalitaEnPunto, quedanEnPunto, textoPunto } from '@/lib/puntos-gas';
+import { esBalitaGas, quedanEnPunto, textoPunto } from '@/lib/puntos-gas';
 import { existenciasDisponibles, itemsAMetadata } from '@/lib/existencia';
 
 // ═══════════════════════════════════════════════════════════════
@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
 
     await asegurarTablaReservas();
     const lote = loteActual();
-    const monto = Math.round(precioBalitaEnPunto(punto, PRECIO_CILINDRO) * 100 * d.cantidad) / 100;
+    const monto = PRECIO_CILINDRO * d.cantidad;
 
     // Esta página vende la balita de la tienda que vale ${PRECIO_CILINDRO}: respeta su existencia
     const producto = (await db.tiendaProduct.findMany({ where: { activo: true, precio: PRECIO_CILINDRO } })).find((p) =>
