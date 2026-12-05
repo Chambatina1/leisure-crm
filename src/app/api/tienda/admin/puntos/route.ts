@@ -12,8 +12,9 @@ const puntosSchema = z
       lugar: z.string().trim().max(120).optional().default(''),
       activo: z.boolean().optional().default(true),
       existencia: z.number().int().min(0).max(100000).nullable().optional().default(null),
-      productos: z.array(z.number().int().positive()).max(50).nullable().optional().default(null),
-      precioEfectivo: z.number().positive().max(10000).nullable().optional().default(null),
+      // undefined = el panel no la mandó (versión vieja): se conserva la que había
+      productos: z.array(z.number().int().positive()).max(50).nullable().optional(),
+      precioEfectivo: z.number().positive().max(10000).nullable().optional(),
     })
   )
   .max(30);
@@ -39,6 +40,7 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ ok: false, error: msg }, { status: 400 });
     }
     // Los puntos ya existentes conservan su id; los nuevos lo sacan del nombre
+    const antes = new Map((await leerPuntos()).map((p) => [p.id, p]));
     const usados = new Set<string>();
     const puntos = validated.data.map((p) => {
       let id = p.id || slug(p.nombre);
@@ -47,7 +49,8 @@ export async function PUT(request: NextRequest) {
       const dinero = (n: number | null | undefined) => (typeof n === 'number' ? Math.round(n * 100) / 100 : null);
       return {
         id, nombre: p.nombre, lugar: p.lugar || '', activo: p.activo, existencia: p.existencia ?? null,
-        productos: p.productos ? [...new Set(p.productos)] : null, precioEfectivo: dinero(p.precioEfectivo),
+        productos: Array.isArray(p.productos) ? [...new Set(p.productos)] : (antes.get(id)?.productos ?? null),
+        precioEfectivo: p.precioEfectivo === undefined ? (antes.get(id)?.precioEfectivo ?? null) : dinero(p.precioEfectivo),
       };
     });
     await guardarPuntos(puntos);

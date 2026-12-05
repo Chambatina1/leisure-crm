@@ -129,6 +129,41 @@ async function asignarBalitasAPuntos() {
   productosRevisado = true;
 }
 
+// Un punto es de Holguín si su nombre, lugar o id lo dicen
+export const esPuntoHolguin = (p: Pick<PuntoRecogida, 'id' | 'nombre' | 'lugar'>) =>
+  /holgu[ií]n|banes|villa\s*nueva/i.test(`${p.id} ${p.nombre} ${p.lugar}`);
+
+/**
+ * Ningún punto se queda vendiendo todas las balitas: si un punto no tiene la
+ * lista de balitas (creado o guardado desde un panel viejo), se le asigna por
+ * región: Holguín → sin recambio (90 en efectivo); el resto → con recambio (75).
+ * Solo toca los puntos sin lista, en una sola sentencia.
+ */
+async function autoasignarBalitas(puntos: PuntoRecogida[]): Promise<PuntoRecogida[]> {
+  const sinLista = puntos.filter((p) => !Array.isArray(p.productos));
+  if (!sinLista.length) return puntos;
+  const balitas = await db.tiendaProduct.findMany({ where: { categoria: { in: ['gas', 'combustible'] } }, select: { id: true, nombre: true } });
+  const con = balitas.filter((b) => /CON ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id);
+  const sin = balitas.filter((b) => /SIN ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id);
+  const mapa: Record<string, { productos: number[]; efectivo: number }> = {};
+  for (const p of sinLista) mapa[p.id] = esPuntoHolguin(p) ? { productos: sin, efectivo: 90 } : { productos: con, efectivo: 75 };
+  await db.$executeRawUnsafe(
+    `UPDATE "Config" SET "valor" = (
+       SELECT COALESCE(jsonb_agg(
+         CASE WHEN jsonb_typeof(e->'productos') IS DISTINCT FROM 'array' AND $1::jsonb ? (e->>'id') THEN
+           jsonb_set(
+             CASE WHEN jsonb_typeof(e->'precioEfectivo') = 'number' THEN e
+                  ELSE jsonb_set(e, '{precioEfectivo}', $1::jsonb->(e->>'id')->'efectivo') END,
+             '{productos}', $1::jsonb->(e->>'id')->'productos')
+         ELSE e END ORDER BY ord), '[]'::jsonb)::text
+       FROM jsonb_array_elements("valor"::jsonb) WITH ORDINALITY AS t(e, ord))
+     WHERE "clave" = '${CLAVE}'`,
+    JSON.stringify(mapa)
+  );
+  console.log(`[puntos] Balitas asignadas a puntos sin lista: ${sinLista.map((p) => p.id).join(', ')}`);
+  return (await leerGuardados()) || puntos;
+}
+
 export async function leerPuntos(): Promise<PuntoRecogida[]> {
   try {
     await agregarPuntosHolguin();
@@ -136,7 +171,14 @@ export async function leerPuntos(): Promise<PuntoRecogida[]> {
   } catch (e) {
     console.error('[puntos] No se pudieron preparar los puntos:', e instanceof Error ? e.message : e);
   }
-  return (await leerGuardados()) || PUNTOS_INICIALES;
+  const guardados = await leerGuardados();
+  if (!guardados) return PUNTOS_INICIALES;
+  try {
+    return await autoasignarBalitas(guardados);
+  } catch (e) {
+    console.error('[puntos] No se pudieron asignar balitas a los puntos:', e instanceof Error ? e.message : e);
+    return guardados;
+  }
 }
 
 export async function guardarPuntos(puntos: PuntoRecogida[]) {
