@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getCliente, respuestaSinRegistro } from '@/lib/cliente-auth';
-import { esBalitaGas, quedanEnPunto, textoPunto } from '@/lib/puntos-gas';
+import { esBalitaGas, precioBalitaEnPunto, quedanEnPunto, textoPunto } from '@/lib/puntos-gas';
 import { leerPuntosDisponibles } from '@/lib/puntos-recogida';
 import { existenciasDisponibles, itemsAMetadata } from '@/lib/existencia';
 import {
@@ -66,11 +66,20 @@ export async function POST(request: NextRequest) {
       return fallo({ error: 'Hay productos en el carrito que no se pagan por aquí.' }, 400);
     }
 
-    const lineas = productos.map((p) => ({ p, qty: cantidades.get(p.id)! }));
-    const total = lineas.reduce((s, l) => s + Math.round(l.p.precio * 100) * l.qty, 0) / 100;
-    const resumen = lineas.map((l) => `${l.qty}x ${l.p.nombre} ($${l.p.precio.toFixed(2)})`).join(', ');
+    // Las balitas valen lo que diga el punto donde se recogen (si el punto tiene precio propio)
+    const llevaGas = productos.some((p) => esBalitaGas(p.nombre));
+    const punto = llevaGas
+      ? (await leerPuntosDisponibles()).find((p) => p.activo && p.id === data.puntoRecogida)
+      : undefined;
+    const lineas = productos.map((p) => ({
+      p,
+      qty: cantidades.get(p.id)!,
+      precio: esBalitaGas(p.nombre) ? precioBalitaEnPunto(punto, p.precio) : p.precio,
+    }));
+    const centavos = lineas.reduce((s, l) => s + Math.round(l.precio * 100) * l.qty, 0);
+    const total = centavos / 100;
+    const resumen = lineas.map((l) => `${l.qty}x ${l.p.nombre} ($${l.precio.toFixed(2)})`).join(', ');
     const gas = lineas.filter((l) => esBalitaGas(l.p.nombre));
-    const centavos = lineas.reduce((s, l) => s + Math.round(l.p.precio * 100) * l.qty, 0);
 
     // Pago con saldo: comprobar antes de crear nada (se vuelve a comprobar al cobrar)
     const billetera = data.pagarConSaldo ? await billeteraDeUsuario(cliente.id) : null;
@@ -103,7 +112,6 @@ export async function POST(request: NextRequest) {
       if (!/^\d{11}$/.test(carnet)) {
         return fallo({ error: { carnetDestinatario: ['El carnet de quien recoge debe tener 11 dígitos'] } }, 400);
       }
-      const punto = (await leerPuntosDisponibles()).find((p) => p.activo && p.id === data.puntoRecogida);
       if (!punto) return fallo({ faltaPunto: true, error: 'Elige dónde vas a recoger la balita de gas' }, 400);
       const enPunto = quedanEnPunto(punto);
       if (enPunto !== null && balitas > enPunto) {

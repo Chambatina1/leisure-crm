@@ -9,6 +9,12 @@ import { Loader2, MapPin, Minus, Plus, Save, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PuntoRecogida } from '@/lib/puntos-gas';
 
+// Precio escrito en el panel: vacío o 0 = sin precio propio
+const aPrecio = (v: string): number | null => {
+  const n = Math.round(Number(v.replace(',', '.')) * 100) / 100;
+  return v.trim() === '' || !Number.isFinite(n) || n <= 0 ? null : n;
+};
+
 // Puntos donde el cliente recoge las balitas de gas. Al pagar elige uno de los activos.
 export function PuntosRecogidaAdmin() {
   const [puntos, setPuntos] = useState<PuntoRecogida[]>([]);
@@ -162,6 +168,39 @@ export function PuntosRecogidaAdmin() {
                   />
                   <span>y Guardar puntos</span>
                 </label>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs text-zinc-500">
+                  <label className="flex items-center gap-2">
+                    <span className="shrink-0">Precio en la plataforma $</span>
+                    <Input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      step="0.01"
+                      value={p.precio ?? ''}
+                      onChange={(e) => cambiar(i, { precio: aPrecio(e.target.value) })}
+                      placeholder="El del producto"
+                      className="h-8 w-32 bg-white"
+                      aria-label={`Precio por balita en ${p.nombre || 'este punto'}`}
+                    />
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <span className="shrink-0">Precio en efectivo $</span>
+                    <Input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      step="0.01"
+                      value={p.precioEfectivo ?? ''}
+                      onChange={(e) => cambiar(i, { precioEfectivo: aPrecio(e.target.value) })}
+                      placeholder="No se muestra"
+                      className="h-8 w-28 bg-white"
+                      aria-label={`Precio en efectivo en ${p.nombre || 'este punto'}`}
+                    />
+                  </label>
+                </div>
+                <p className="text-xs text-zinc-500">
+                  Sin precio en la plataforma, la balita cuesta lo que diga el producto en la tienda. El precio en efectivo solo se muestra al cliente como información.
+                </p>
               </div>
             ))}
             <p className="text-sm font-semibold text-[#071a46]">
