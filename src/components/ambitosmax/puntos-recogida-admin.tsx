@@ -7,9 +7,11 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Loader2, MapPin, Minus, Plus, Save, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { PuntoRecogida } from '@/lib/puntos-gas';
+import { esBalitaGas, vendeProducto, type PuntoRecogida } from '@/lib/puntos-gas';
 
-// Precio escrito en el panel: vacío o 0 = sin precio propio
+interface Balita { id: number; nombre: string; precio: number; activo: boolean }
+
+// Precio escrito en el panel: vacío o 0 = sin precio
 const aPrecio = (v: string): number | null => {
   const n = Math.round(Number(v.replace(',', '.')) * 100) / 100;
   return v.trim() === '' || !Number.isFinite(n) || n <= 0 ? null : n;
@@ -24,11 +26,12 @@ export function PuntosRecogidaAdmin() {
   const [aSumar, setASumar] = useState<Record<string, string>>({});
   const [sumando, setSumando] = useState<string | null>(null);
 
-  // Total que ve la tienda: la suma de los puntos activos (si todos llevan cantidad)
-  const activos = puntos.filter((p) => p.activo);
-  const total = activos.length && activos.every((p) => typeof p.existencia === 'number')
-    ? activos.reduce((s, p) => s + (p.existencia as number), 0)
-    : null;
+  // Lo que ve la tienda de cada balita: la suma de los puntos activos que la venden
+  const totalDe = (id: number) => {
+    const act = puntos.filter((p) => p.activo && vendeProducto(p, id));
+    if (!act.length) return 0;
+    return act.every((p) => typeof p.existencia === 'number') ? act.reduce((s, p) => s + (p.existencia as number), 0) : null;
+  };
 
   // Añade balitas a un punto en el servidor (no pisa lo que se haya vendido mientras tanto)
   const sumar = async (p: PuntoRecogida, signo: 1 | -1) => {
@@ -54,6 +57,15 @@ export function PuntosRecogidaAdmin() {
     finally { setSumando(null); }
   };
 
+  // Balitas de la tienda, para marcar cuáles se venden en cada punto
+  const [balitas, setBalitas] = useState<Balita[]>([]);
+  useEffect(() => {
+    fetch('/api/tienda/admin')
+      .then((r) => r.json())
+      .then((j) => { if (j.ok) setBalitas((j.data as Balita[]).filter((b) => esBalitaGas(b.nombre))); })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     fetch('/api/tienda/admin/puntos')
       .then((r) => r.json())
@@ -67,7 +79,7 @@ export function PuntosRecogidaAdmin() {
     setCambios(true);
   };
   const agregar = () => {
-    setPuntos((ps) => [...ps, { id: '', nombre: '', lugar: '', activo: true, existencia: null }]);
+    setPuntos((ps) => [...ps, { id: '', nombre: '', lugar: '', activo: true, existencia: 0, productos: [] }]);
     setCambios(true);
   };
   const quitar = (i: number) => {
@@ -168,21 +180,28 @@ export function PuntosRecogidaAdmin() {
                   />
                   <span>y Guardar puntos</span>
                 </label>
+                <div className="rounded-lg bg-white border border-zinc-200 p-3">
+                  <p className="text-xs font-semibold text-zinc-700 mb-2">Balitas que se venden en este punto</p>
+                  <div className="flex flex-col gap-1.5">
+                    {balitas.map((b) => (
+                      <label key={b.id} className="flex items-center gap-2 text-sm text-zinc-700">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-[#55b949]"
+                          checked={vendeProducto(p, b.id)}
+                          onChange={(e) => {
+                            const actuales = Array.isArray(p.productos) ? p.productos : balitas.map((x) => x.id);
+                            cambiar(i, { productos: e.target.checked ? [...new Set([...actuales, b.id])] : actuales.filter((x) => x !== b.id) });
+                          }}
+                        />
+                        <span>{b.nombre} · ${b.precio.toFixed(2)}{b.activo ? '' : ' (oculta en la tienda)'}</span>
+                      </label>
+                    ))}
+                    {!balitas.length && <p className="text-xs text-zinc-500">No hay balitas en la tienda.</p>}
+                  </div>
+                  <p className="text-xs text-zinc-500 mt-2">El cliente solo ve este punto al comprar las balitas marcadas. El precio es el de cada producto en la tienda.</p>
+                </div>
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs text-zinc-500">
-                  <label className="flex items-center gap-2">
-                    <span className="shrink-0">Precio en la plataforma $</span>
-                    <Input
-                      type="number"
-                      inputMode="decimal"
-                      min={0}
-                      step="0.01"
-                      value={p.precio ?? ''}
-                      onChange={(e) => cambiar(i, { precio: aPrecio(e.target.value) })}
-                      placeholder="El del producto"
-                      className="h-8 w-32 bg-white"
-                      aria-label={`Precio por balita en ${p.nombre || 'este punto'}`}
-                    />
-                  </label>
                   <label className="flex items-center gap-2">
                     <span className="shrink-0">Precio en efectivo $</span>
                     <Input
@@ -198,16 +217,19 @@ export function PuntosRecogidaAdmin() {
                     />
                   </label>
                 </div>
-                <p className="text-xs text-zinc-500">
-                  Sin precio en la plataforma, la balita cuesta lo que diga el producto en la tienda. El precio en efectivo solo se muestra al cliente como información.
-                </p>
+                <p className="text-xs text-zinc-500">El precio en efectivo solo se muestra al cliente como información.</p>
               </div>
             ))}
-            <p className="text-sm font-semibold text-[#071a46]">
-              {total === null
-                ? 'Total en la tienda: lo marca la existencia de cada cilindro (algún punto activo no tiene cantidad).'
-                : `Total de balitas a la venta en la tienda: ${total} (suma de los puntos activos)`}
-            </p>
+            <div className="text-sm font-semibold text-[#071a46] space-y-0.5">
+              {balitas.filter((b) => b.activo).map((b) => {
+                const t = totalDe(b.id);
+                return (
+                  <p key={b.id}>
+                    {b.nombre}: {t === null ? 'lo marca la existencia del producto (algún punto no tiene cantidad)' : `${t} a la venta (suma de sus puntos activos)`}
+                  </p>
+                );
+              })}
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={agregar}><Plus className="h-4 w-4 mr-1" />Añadir punto</Button>
               <Button size="sm" onClick={guardar} disabled={saving || !cambios} className="bg-[#123d83] hover:bg-[#071a46] text-white">

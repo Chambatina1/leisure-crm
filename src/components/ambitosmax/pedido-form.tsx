@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useAppStore } from './store';
 import { useCartStore } from './cart-store';
-import { esBalitaGas, precioBalitaEnPunto, precioEfectivoDe, quedanEnPunto, type PuntoRecogida } from '@/lib/puntos-gas';
+import { esBalitaGas, precioEfectivoDe, puntosParaProductos, quedanEnPunto, type PuntoRecogida } from '@/lib/puntos-gas';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -73,12 +73,12 @@ export function PedidoForm() {
   const nBalitas = lineasBase.filter((l) => esBalitaGas(l.nombre)).reduce((s, l) => s + l.qty, 0);
   const [punto, setPunto] = useState<string | null>(null);
   const [errorPunto, setErrorPunto] = useState(false);
-  const [puntos, setPuntos] = useState<PuntoRecogida[]>([]);
-  // Cada punto puede tener su propio precio de balita (ej. Holguín): el total cambia al elegirlo
-  const puntoElegido = puntos.find((p) => p.id === punto);
-  const lineas = lineasBase.map((l) =>
-    esBalitaGas(l.nombre) ? { ...l, precio: precioBalitaEnPunto(puntoElegido, l.precio) } : l
-  );
+  const [todosPuntos, setPuntos] = useState<PuntoRecogida[]>([]);
+  // Cada balita sale solo en sus puntos (con recambio: La Habana; sin recambio: Holguín)
+  const idsBalitas = lineasBase.filter((l) => esBalitaGas(l.nombre)).map((l) => l.id);
+  const puntos = puntosParaProductos(todosPuntos, idsBalitas);
+  const balitasMezcladas = llevaGas && todosPuntos.length > 0 && puntos.length === 0;
+  const lineas = lineasBase;
   const totalCarrito = Math.round(lineas.reduce((s, l) => s + Math.round(l.precio * 100) * l.qty, 0)) / 100;
   // Billetera: si el saldo alcanza, se puede pagar sin mandar un Zelle nuevo
   const { datos: billetera } = useBilletera(pagaConZelle);
@@ -91,11 +91,13 @@ export function PedidoForm() {
       .then((j) => {
         if (!j.ok) return;
         setPuntos(j.data);
-        const conBalitas = (j.data as PuntoRecogida[]).filter((p) => (quedanEnPunto(p) ?? Infinity) > 0);
+        const ids = useCartStore.getState().items.map((i) => i.product.id);
+        const deEstas = puntosParaProductos(j.data as PuntoRecogida[], ids.length ? ids : lineasBase.map((l) => l.id));
+        const conBalitas = deEstas.filter((p) => (quedanEnPunto(p) ?? Infinity) > 0);
         if (conBalitas.length === 1) setPunto(conBalitas[0].id);
       })
       .catch(() => toast.error('No se pudieron cargar los puntos de recogida'));
-  }, [llevaGas]);
+  }, [llevaGas]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (isEdit && selectedPedidoId) {
@@ -475,7 +477,12 @@ export function PedidoForm() {
                   </div>
                   ¿Dónde recoges la balita de gas? *
                 </h2>
-                <p className="text-sm text-zinc-500 mb-1">Las balitas solo están en estos puntos. Marca el punto donde quieres comprarla. El precio puede cambiar según el punto.</p>
+                <p className="text-sm text-zinc-500 mb-1">Esta balita solo se recoge en estos puntos. Marca el punto donde quieres recogerla.</p>
+                {balitasMezcladas && (
+                  <p className="text-sm font-semibold text-red-600 mb-3 rounded-lg bg-red-50 border border-red-200 px-3 py-2">
+                    Tu carrito tiene balitas que se recogen en lugares distintos (con recambio en La Habana, sin recambio en Holguín). Cómpralas por separado: deja solo una en el carrito.
+                  </p>
+                )}
                 <p className="text-sm font-semibold text-amber-700 mb-3">Se recoge al día siguiente del pago. Lo que se compra viernes, sábado o domingo se entrega el lunes.</p>
                 <div role="radiogroup" aria-label="Punto de recogida" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {puntos.map((pt) => {
@@ -503,13 +510,8 @@ export function PedidoForm() {
                         <span>
                           <span className="block font-semibold text-zinc-900">{nombre}</span>
                           {lugar && <span className="block text-sm text-zinc-600">{lugar}</span>}
-                          {typeof pt.precio === 'number' && (
-                            <span className="block text-sm font-bold text-[#123d83] mt-1">
-                              ${pt.precio.toFixed(2)} por balita
-                              {precioEfectivoDe(pt) !== null && (
-                                <span className="block text-xs font-normal text-zinc-500">En efectivo en el punto: ${precioEfectivoDe(pt)!.toFixed(2)}</span>
-                              )}
-                            </span>
+                          {precioEfectivoDe(pt) !== null && (
+                            <span className="block text-xs text-zinc-500 mt-0.5">En efectivo en el punto: ${precioEfectivoDe(pt)!.toFixed(2)}</span>
                           )}
                           {quedan !== null && (
                             <span className={`block text-sm font-semibold mt-1 ${agotado ? 'text-red-600' : pocas ? 'text-amber-600' : 'text-emerald-700'}`}>

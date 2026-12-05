@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getCliente, respuestaSinRegistro } from '@/lib/cliente-auth';
-import { esBalitaGas, precioBalitaEnPunto, quedanEnPunto, textoPunto } from '@/lib/puntos-gas';
+import { esBalitaGas, puntosParaProductos, quedanEnPunto, textoPunto } from '@/lib/puntos-gas';
 import { leerPuntosDisponibles } from '@/lib/puntos-recogida';
 import { existenciasDisponibles, itemsAMetadata } from '@/lib/existencia';
 import {
@@ -66,16 +66,7 @@ export async function POST(request: NextRequest) {
       return fallo({ error: 'Hay productos en el carrito que no se pagan por aquí.' }, 400);
     }
 
-    // Las balitas valen lo que diga el punto donde se recogen (si el punto tiene precio propio)
-    const llevaGas = productos.some((p) => esBalitaGas(p.nombre));
-    const punto = llevaGas
-      ? (await leerPuntosDisponibles()).find((p) => p.activo && p.id === data.puntoRecogida)
-      : undefined;
-    const lineas = productos.map((p) => ({
-      p,
-      qty: cantidades.get(p.id)!,
-      precio: esBalitaGas(p.nombre) ? precioBalitaEnPunto(punto, p.precio) : p.precio,
-    }));
+    const lineas = productos.map((p) => ({ p, qty: cantidades.get(p.id)!, precio: p.precio }));
     const centavos = lineas.reduce((s, l) => s + Math.round(l.precio * 100) * l.qty, 0);
     const total = centavos / 100;
     const resumen = lineas.map((l) => `${l.qty}x ${l.p.nombre} ($${l.precio.toFixed(2)})`).join(', ');
@@ -112,7 +103,17 @@ export async function POST(request: NextRequest) {
       if (!/^\d{11}$/.test(carnet)) {
         return fallo({ error: { carnetDestinatario: ['El carnet de quien recoge debe tener 11 dígitos'] } }, 400);
       }
+      // Cada balita se recoge solo en sus puntos (con recambio en La Habana, sin recambio en Holguín)
+      const idsGas = gas.map((l) => l.p.id);
+      const activos = (await leerPuntosDisponibles()).filter((p) => p.activo);
+      if (!puntosParaProductos(activos, idsGas).length) {
+        return fallo({ error: 'Estas balitas se recogen en puntos distintos. Cómpralas por separado.' }, 400);
+      }
+      const punto = activos.find((p) => p.id === data.puntoRecogida);
       if (!punto) return fallo({ faltaPunto: true, error: 'Elige dónde vas a recoger la balita de gas' }, 400);
+      if (!puntosParaProductos([punto], idsGas).length) {
+        return fallo({ faltaPunto: true, error: `Esa balita no se recoge en ${punto.nombre}. Elige uno de los puntos que se muestran.` }, 400);
+      }
       const enPunto = quedanEnPunto(punto);
       if (enPunto !== null && balitas > enPunto) {
         return fallo(
