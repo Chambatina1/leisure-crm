@@ -87,19 +87,43 @@ async function asignarBalitasAPuntos() {
     const con = balitas.filter((b) => /CON ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id);
     const sin = balitas.filter((b) => /SIN ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id);
     const holguin = new Set(PUNTOS_HOLGUIN.map((h) => h.id));
-    // jsonb por punto: Holguín → sin recambio; el resto → con recambio. Se quita el precio por punto.
+    // jsonb por punto: Holguín → sin recambio (90 en efectivo); el resto → con recambio
+    // (75 en efectivo). Se quita el precio por punto: manda el precio del producto.
     await db.$executeRawUnsafe(
       `UPDATE "Config" SET "valor" = (
          SELECT COALESCE(jsonb_agg(
-           jsonb_set(e - 'precio', '{productos}', CASE WHEN e->>'id' = ANY($1::text[]) THEN $2::jsonb ELSE $3::jsonb END)
-           ORDER BY ord), '[]'::jsonb)::text
+           CASE WHEN e->>'id' = ANY($1::text[])
+             THEN jsonb_set(jsonb_set(e - 'precio', '{productos}', $2::jsonb), '{precioEfectivo}', '90'::jsonb)
+             ELSE jsonb_set(jsonb_set(e - 'precio', '{productos}', $3::jsonb), '{precioEfectivo}', '75'::jsonb)
+           END ORDER BY ord), '[]'::jsonb)::text
          FROM jsonb_array_elements("valor"::jsonb) WITH ORDINALITY AS t(e, ord))
        WHERE "clave" = '${CLAVE}'`,
       [...holguin],
       JSON.stringify(sin),
       JSON.stringify(con)
     );
-    if (sin.length) await db.tiendaProduct.updateMany({ where: { id: { in: sin } }, data: { activo: true } });
+    // Precios confirmados por el usuario el 2026-12-05 (Zelle / efectivo en el punto)
+    if (con.length) {
+      await db.tiendaProduct.updateMany({
+        where: { id: { in: con } },
+        data: {
+          precio: 70,
+          descripcion:
+            'Precio: 70 USD por Zelle (75 USD en efectivo en el punto). Al recoger se entrega un cilindro vacío a cambio. Se recoge solo en Bar Madera (Arroyo Arena, La Lisa) o Barbosa (Playa), La Habana. Las compras del fin de semana se recogen el lunes.',
+        },
+      });
+    }
+    if (sin.length) {
+      await db.tiendaProduct.updateMany({
+        where: { id: { in: sin } },
+        data: {
+          activo: true,
+          precio: 86.99,
+          descripcion:
+            'Precio: 86.99 USD por la página (90 USD en efectivo en el punto). No hace falta entregar cilindro vacío. Se recoge solo en Banes o Villa Nueva, Holguín. Las compras del fin de semana se recogen el lunes.',
+        },
+      });
+    }
     await db.config.upsert({ where: { clave: MARCA_PRODUCTOS }, update: {}, create: { clave: MARCA_PRODUCTOS, valor: new Date().toISOString() } });
   }
   productosRevisado = true;
