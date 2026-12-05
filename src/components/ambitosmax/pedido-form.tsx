@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useAppStore } from './store';
 import { useCartStore } from './cart-store';
-import { esBalitaGas, quedanEnPunto, type PuntoRecogida } from '@/lib/puntos-gas';
+import { esBalitaGas, precioBalitaEnPunto, precioEfectivoDe, quedanEnPunto, type PuntoRecogida } from '@/lib/puntos-gas';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -65,19 +65,24 @@ export function PedidoForm() {
   const [errors, setErrors] = useState<Partial<Record<keyof PedidoData, string>>>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [lineas, setLineas] = useState<LineaCarrito[]>([]);
-  const pagaConZelle = isPublic && !isEdit && lineas.length > 0;
+  const [lineasBase, setLineas] = useState<LineaCarrito[]>([]);
+  const pagaConZelle = isPublic && !isEdit && lineasBase.length > 0;
   const [pagoZelle, setPagoZelle] = useState<PagoZelle | null>(null);
-  const totalCarrito = lineas.reduce((s, l) => s + l.precio * l.qty, 0);
-  // Billetera: si el saldo alcanza, se puede pagar sin mandar un Zelle nuevo
-  const { datos: billetera } = useBilletera(pagaConZelle);
-  const alcanzaSaldo = !!billetera && Math.round(billetera.saldo * 100) >= Math.round(totalCarrito * 100);
   // Las balitas de gas se recogen en uno de los dos puntos: hay que elegirlo
-  const llevaGas = pagaConZelle && lineas.some((l) => esBalitaGas(l.nombre));
-  const nBalitas = lineas.filter((l) => esBalitaGas(l.nombre)).reduce((s, l) => s + l.qty, 0);
+  const llevaGas = pagaConZelle && lineasBase.some((l) => esBalitaGas(l.nombre));
+  const nBalitas = lineasBase.filter((l) => esBalitaGas(l.nombre)).reduce((s, l) => s + l.qty, 0);
   const [punto, setPunto] = useState<string | null>(null);
   const [errorPunto, setErrorPunto] = useState(false);
   const [puntos, setPuntos] = useState<PuntoRecogida[]>([]);
+  // Cada punto puede tener su propio precio de balita (ej. Holguín): el total cambia al elegirlo
+  const puntoElegido = puntos.find((p) => p.id === punto);
+  const lineas = lineasBase.map((l) =>
+    esBalitaGas(l.nombre) ? { ...l, precio: precioBalitaEnPunto(puntoElegido, l.precio) } : l
+  );
+  const totalCarrito = Math.round(lineas.reduce((s, l) => s + Math.round(l.precio * 100) * l.qty, 0)) / 100;
+  // Billetera: si el saldo alcanza, se puede pagar sin mandar un Zelle nuevo
+  const { datos: billetera } = useBilletera(pagaConZelle);
+  const alcanzaSaldo = !!billetera && Math.round(billetera.saldo * 100) >= Math.round(totalCarrito * 100);
   // Los puntos los define el administrador en Tienda → Puntos de recogida
   useEffect(() => {
     if (!llevaGas) return;
@@ -294,7 +299,7 @@ export function PedidoForm() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="font-semibold text-[#071a46] text-sm">{selectedProduct.nombre}</p>
+                  <p className="font-semibold text-[#071a46] text-sm">{lineas[0]?.qty > 1 ? `${lineas[0].qty}x ` : ''}{selectedProduct.nombre}</p>
                 )}
                 <p className="text-blue-700 text-sm font-bold">
                   {lineas.length > 1 ? 'Total: ' : ''}${(lineas.length ? totalCarrito : selectedProduct.precio).toFixed(2)}
@@ -470,7 +475,7 @@ export function PedidoForm() {
                   </div>
                   ¿Dónde recoges la balita de gas? *
                 </h2>
-                <p className="text-sm text-zinc-500 mb-1">Las balitas solo están en estos puntos. Marca el punto donde quieres comprarla.</p>
+                <p className="text-sm text-zinc-500 mb-1">Las balitas solo están en estos puntos. Marca el punto donde quieres comprarla. El precio puede cambiar según el punto.</p>
                 <p className="text-sm font-semibold text-amber-700 mb-3">Se recoge al día siguiente del pago. Lo que se compra viernes, sábado o domingo se entrega el lunes.</p>
                 <div role="radiogroup" aria-label="Punto de recogida" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {puntos.map((pt) => {
@@ -498,6 +503,14 @@ export function PedidoForm() {
                         <span>
                           <span className="block font-semibold text-zinc-900">{nombre}</span>
                           {lugar && <span className="block text-sm text-zinc-600">{lugar}</span>}
+                          {typeof pt.precio === 'number' && (
+                            <span className="block text-sm font-bold text-[#123d83] mt-1">
+                              ${pt.precio.toFixed(2)} por balita
+                              {precioEfectivoDe(pt) !== null && (
+                                <span className="block text-xs font-normal text-zinc-500">En efectivo en el punto: ${precioEfectivoDe(pt)!.toFixed(2)}</span>
+                              )}
+                            </span>
+                          )}
                           {quedan !== null && (
                             <span className={`block text-sm font-semibold mt-1 ${agotado ? 'text-red-600' : pocas ? 'text-amber-600' : 'text-emerald-700'}`}>
                               {agotado ? 'Agotado en este punto' : `${quedan} ${quedan === 1 ? 'disponible' : 'disponibles'}${pocas ? ` (pides ${nBalitas})` : ''}`}

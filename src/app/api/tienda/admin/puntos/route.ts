@@ -12,6 +12,8 @@ const puntosSchema = z
       lugar: z.string().trim().max(120).optional().default(''),
       activo: z.boolean().optional().default(true),
       existencia: z.number().int().min(0).max(100000).nullable().optional().default(null),
+      precio: z.number().positive().max(10000).nullable().optional().default(null),
+      precioEfectivo: z.number().positive().max(10000).nullable().optional().default(null),
     })
   )
   .max(30);
@@ -42,7 +44,8 @@ export async function PUT(request: NextRequest) {
       let id = p.id || slug(p.nombre);
       for (let n = 2; usados.has(id); n++) id = `${slug(p.nombre)}-${n}`;
       usados.add(id);
-      return { id, nombre: p.nombre, lugar: p.lugar || '', activo: p.activo, existencia: p.existencia ?? null };
+      const dinero = (n: number | null | undefined) => (typeof n === 'number' ? Math.round(n * 100) / 100 : null);
+      return { id, nombre: p.nombre, lugar: p.lugar || '', activo: p.activo, existencia: p.existencia ?? null, precio: dinero(p.precio), precioEfectivo: dinero(p.precioEfectivo) };
     });
     await guardarPuntos(puntos);
     return NextResponse.json({ ok: true, data: puntos });
