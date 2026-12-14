@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { AnimatedSeaBackground } from './hero-illustrations';
 import { CarruselProductos } from './carrusel-productos';
+import { BalitasInicio } from './balitas-inicio';
 
 const SLIDES = [
   {
@@ -108,6 +109,9 @@ export function Home() {
 
         {/* Logo centrado — el video corre sin interrupciones */}
       </section>
+
+      {/* ═══ LAS DOS BALITAS DE GAS, cada una con su precio y sus puntos ═══ */}
+      <BalitasInicio />
 
       {/* ═══ BOTONES + REDES SOCIALES — justo debajo del video ═══ */}
       <section className="bg-white py-6 md:py-8 border-b border-zinc-100">
