@@ -74,7 +74,7 @@ export function PedidoForm() {
   const [punto, setPunto] = useState<string | null>(null);
   const [errorPunto, setErrorPunto] = useState(false);
   const [todosPuntos, setPuntos] = useState<PuntoRecogida[]>([]);
-  // Cada balita sale solo en sus puntos (con recambio: La Habana; sin recambio: Holguín)
+  // Cada balita sale solo en sus puntos (La Habana: con recambio y sin recambio de 81.16; Holguín: sin recambio)
   const idsBalitas = lineasBase.filter((l) => esBalitaGas(l.nombre)).map((l) => l.id);
   const puntos = puntosParaProductos(todosPuntos, idsBalitas);
   const balitasMezcladas = llevaGas && todosPuntos.length > 0 && puntos.length === 0;
@@ -93,7 +93,7 @@ export function PedidoForm() {
         setPuntos(j.data);
         const ids = useCartStore.getState().items.map((i) => i.product.id);
         const deEstas = puntosParaProductos(j.data as PuntoRecogida[], ids.length ? ids : lineasBase.map((l) => l.id));
-        const conBalitas = deEstas.filter((p) => (quedanEnPunto(p) ?? Infinity) > 0);
+        const conBalitas = deEstas.filter((p) => (quedanEnPunto(p, ids.length ? ids : lineasBase.map((l) => l.id)) ?? Infinity) > 0);
         if (conBalitas.length === 1) setPunto(conBalitas[0].id);
       })
       .catch(() => toast.error('No se pudieron cargar los puntos de recogida'));
@@ -480,7 +480,7 @@ export function PedidoForm() {
                 <p className="text-sm text-zinc-500 mb-1">Esta balita solo se recoge en estos puntos. Marca el punto donde quieres recogerla.</p>
                 {balitasMezcladas && (
                   <p className="text-sm font-semibold text-red-600 mb-3 rounded-lg bg-red-50 border border-red-200 px-3 py-2">
-                    Tu carrito tiene balitas que se recogen en lugares distintos (con recambio en La Habana, sin recambio en Holguín). Cómpralas por separado: deja solo una en el carrito.
+                    Tu carrito tiene balitas que se recogen en lugares distintos (La Habana y Holguín). Cómpralas por separado: deja solo una en el carrito.
                   </p>
                 )}
                 <p className="text-sm font-semibold text-amber-700 mb-3">Se recoge al día siguiente del pago. Lo que se compra viernes, sábado o domingo se entrega el lunes.</p>
@@ -488,7 +488,7 @@ export function PedidoForm() {
                   {puntos.map((pt) => {
                     const { id: k, nombre, lugar } = pt;
                     const sel = punto === k;
-                    const quedan = quedanEnPunto(pt);
+                    const quedan = quedanEnPunto(pt, idsBalitas);
                     const agotado = quedan !== null && quedan <= 0;
                     const pocas = quedan !== null && quedan > 0 && quedan < nBalitas;
                     return (
@@ -510,7 +510,8 @@ export function PedidoForm() {
                         <span>
                           <span className="block font-semibold text-zinc-900">{nombre}</span>
                           {lugar && <span className="block text-sm text-zinc-600">{lugar}</span>}
-                          {precioEfectivoDe(pt) !== null && (
+                          {/* El precio en efectivo es de la balita del punto: si el punto vende varias, no se muestra */}
+                          {precioEfectivoDe(pt) !== null && !((pt.productos?.length ?? 0) > 1) && (
                             <span className="block text-xs text-zinc-500 mt-0.5">En efectivo en el punto: ${precioEfectivoDe(pt)!.toFixed(2)}</span>
                           )}
                           {quedan !== null && (

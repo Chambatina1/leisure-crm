@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Loader2, MapPin, Minus, Plus, Save, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { esBalitaGas, vendeProducto, type PuntoRecogida } from '@/lib/puntos-gas';
+import { esBalitaGas, llevaCantidadPorBalita, quedanDeProducto, vendeProducto, type PuntoRecogida } from '@/lib/puntos-gas';
 
 interface Balita { id: number; nombre: string; precio: number; activo: boolean }
 
@@ -30,28 +30,32 @@ export function PuntosRecogidaAdmin() {
   const totalDe = (id: number) => {
     const act = puntos.filter((p) => p.activo && vendeProducto(p, id));
     if (!act.length) return 0;
-    return act.every((p) => typeof p.existencia === 'number') ? act.reduce((s, p) => s + (p.existencia as number), 0) : null;
+    const n = act.map((p) => quedanDeProducto(p, id));
+    return n.every((x) => typeof x === 'number') ? n.reduce((s: number, x) => s + (x as number), 0) : null;
   };
 
   // Añade balitas a un punto en el servidor (no pisa lo que se haya vendido mientras tanto)
-  const sumar = async (p: PuntoRecogida, signo: 1 | -1) => {
-    const c = Math.floor(Math.abs(Number(aSumar[p.id])));
+  // Con `productoId`: a esa balita del punto (puntos que venden varias, cada una con su cantidad)
+  const sumar = async (p: PuntoRecogida, signo: 1 | -1, productoId?: number) => {
+    const clave = productoId ? `${p.id}:${productoId}` : p.id;
+    const c = Math.floor(Math.abs(Number(aSumar[clave])));
     if (!c) { toast.error('Escribe cuántas balitas'); return; }
     const n = c * signo;
     if (cambios) { toast.error('Guarda primero los cambios de los puntos'); return; }
-    setSumando(p.id);
+    setSumando(clave);
     try {
       const res = await fetch('/api/tienda/admin/puntos', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: p.id, sumar: n }),
+        body: JSON.stringify({ id: p.id, sumar: n, ...(productoId ? { productoId } : {}) }),
       });
       const j = await res.json();
       if (j.ok) {
         setPuntos(j.data);
         setCambios(false);
-        setASumar((a) => ({ ...a, [p.id]: '' }));
-        toast.success(`${n > 0 ? 'Añadidas' : 'Quitadas'} ${Math.abs(n)} balitas en ${p.nombre}`);
+        setASumar((a) => ({ ...a, [clave]: '' }));
+        const cual = productoId ? ` (${balitas.find((b) => b.id === productoId)?.nombre ?? 'balita'})` : '';
+        toast.success(`${n > 0 ? 'Añadidas' : 'Quitadas'} ${Math.abs(n)} balitas en ${p.nombre}${cual}`);
       } else toast.error(typeof j.error === 'string' ? j.error : 'Error al sumar');
     } catch { toast.error('Error de conexión'); }
     finally { setSumando(null); }
@@ -110,7 +114,7 @@ export function PuntosRecogidaAdmin() {
         <CardTitle className="text-base flex items-center gap-2"><MapPin className="h-5 w-5 text-emerald-600" />Puntos de recogida de balitas de gas</CardTitle>
         <CardDescription>
           Escribe una cantidad y pulsa &quot;Añadir balitas&quot; cuando llegan a un punto o &quot;Quitar balitas&quot; para restarlas.
-          La tienda vende la suma de los puntos activos y, al confirmarse un pago, se descuentan solas del punto que eligió el cliente.
+          La tienda vende la suma de los puntos activos y, al confirmarse un pago, se descuentan solas del punto que eligió el cliente. Si un punto vende varias balitas, cada una tiene su propia cantidad.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -132,6 +136,66 @@ export function PuntosRecogidaAdmin() {
                     </Button>
                   </div>
                 </div>
+                {llevaCantidadPorBalita(p) && p.id ? (
+                  <div className="space-y-2">
+                    <p className="text-xs text-zinc-600">Este punto vende varias balitas: cada una lleva <b>su propia cantidad</b>. Total en el punto: <b>{typeof p.existencia === 'number' ? p.existencia : '—'}</b></p>
+                    {(p.productos as number[]).map((bid) => {
+                      const b = balitas.find((x) => x.id === bid);
+                      const clave = `${p.id}:${bid}`;
+                      const n = p.existencias?.[String(bid)];
+                      return (
+                        <div key={bid} className="rounded-lg bg-white border border-zinc-200 p-3 space-y-2">
+                          <p className="text-sm font-semibold text-zinc-800">{b ? `${b.nombre} · $${b.precio.toFixed(2)}` : `Producto ${bid}`}</p>
+                          <div className="flex flex-col md:flex-row md:items-center gap-3">
+                            <div className="md:w-44 shrink-0">
+                              <p className="text-xs uppercase tracking-wide text-zinc-500">Tiene ahora</p>
+                              <p className="text-3xl font-black text-[#071a46] leading-none mt-1">
+                                {typeof n === 'number' ? n : '—'}
+                                <span className="text-sm font-semibold text-zinc-500"> {typeof n === 'number' ? 'balitas' : 'sin cantidad'}</span>
+                              </p>
+                            </div>
+                            <div className="flex flex-1 flex-col sm:flex-row gap-2">
+                              <Input
+                                type="number"
+                                inputMode="numeric"
+                                min={1}
+                                value={aSumar[clave] ?? ''}
+                                onChange={(e) => setASumar((a) => ({ ...a, [clave]: e.target.value }))}
+                                placeholder="Cantidad"
+                                className="sm:w-32 h-11 text-lg"
+                                aria-label={`Cantidad de ${b?.nombre ?? 'balitas'} para ${p.nombre}`}
+                              />
+                              <Button onClick={() => sumar(p, 1, bid)} disabled={sumando === clave} className="h-11 flex-1 bg-[#55b949] hover:bg-[#3f9a35] text-white font-bold">
+                                {sumando === clave ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4 mr-1" />}Añadir balitas
+                              </Button>
+                              <Button onClick={() => sumar(p, -1, bid)} disabled={sumando === clave} variant="outline" className="h-11 flex-1 border-red-300 text-red-700 hover:bg-red-50 font-bold">
+                                <Minus className="h-4 w-4 mr-1" />Quitar balitas
+                              </Button>
+                            </div>
+                          </div>
+                          <label className="flex items-center gap-2 text-xs text-zinc-500">
+                            <span className="shrink-0">Corregir la cantidad exacta:</span>
+                            <Input
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              value={n ?? ''}
+                              onChange={(e) => {
+                                const v = e.target.value.trim();
+                                cambiar(i, { existencias: { ...(p.existencias || {}), [String(bid)]: v === '' ? null : Math.max(0, Math.floor(Number(v)) || 0) } });
+                              }}
+                              placeholder="Sin límite"
+                              className="h-8 w-28 bg-white"
+                              aria-label={`Cantidad exacta de ${b?.nombre ?? 'balitas'} en ${p.nombre}`}
+                            />
+                            <span>y Guardar puntos</span>
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <>
                 <div className="flex flex-col md:flex-row md:items-center gap-3 rounded-lg bg-white border border-zinc-200 p-3">
                   <div className="md:w-44 shrink-0">
                     <p className="text-xs uppercase tracking-wide text-zinc-500">Tiene ahora</p>
@@ -180,6 +244,8 @@ export function PuntosRecogidaAdmin() {
                   />
                   <span>y Guardar puntos</span>
                 </label>
+                  </>
+                )}
                 <div className="rounded-lg bg-white border border-zinc-200 p-3">
                   <p className="text-xs font-semibold text-zinc-700 mb-2">Balitas que se venden en este punto</p>
                   <div className="flex flex-col gap-1.5">

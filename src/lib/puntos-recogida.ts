@@ -1,6 +1,7 @@
 import { HORAS_APARTADO } from '@/lib/existencia';
 import { db } from '@/lib/db';
-import { vendeProducto, type PuntoRecogida } from '@/lib/puntos-gas';
+import { itemsDeMetadata } from '@/lib/existencia';
+import { normalizarCantidades, quedanDeProducto, tieneCantidadPropia, vendeProducto, type PuntoRecogida } from '@/lib/puntos-gas';
 
 // Puntos de recogida de las balitas de gas, editables desde el panel
 // (Tienda → Puntos de recogida). Se guardan como JSON en Config.
@@ -85,7 +86,7 @@ async function asignarBalitasAPuntos() {
   if (!(await db.config.findUnique({ where: { clave: MARCA_PRODUCTOS } }))) {
     const balitas = await db.tiendaProduct.findMany({ where: { categoria: { in: ['gas', 'combustible'] } }, select: { id: true, nombre: true } });
     const con = balitas.filter((b) => /CON ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id);
-    const sin = balitas.filter((b) => /SIN ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id);
+    const sin = balitas.filter((b) => /SIN ENTREGA DE VAC/i.test(b.nombre) && !/HABANA/i.test(b.nombre)).map((b) => b.id);
     const holguin = new Set(PUNTOS_HOLGUIN.map((h) => h.id));
     // jsonb por punto: Holguín → sin recambio (90 en efectivo); el resto → con recambio
     // (75 en efectivo). Se quita el precio por punto: manda el precio del producto.
@@ -129,6 +130,90 @@ async function asignarBalitasAPuntos() {
   productosRevisado = true;
 }
 
+// 2026-12-15: balita GLP SIN entrega de vacío para La Habana, 81.16 USD por Zelle.
+// Es un producto aparte (distinto precio = distinto producto) que se vende solo en
+// Barbosa y Punto de Gas de Madera (Arroyo Arena), además de la balita CON recambio.
+// Se crea una sola vez; la marca guarda el id del producto creado.
+const MARCA_SIN_HABANA = 'alta_balita_sin_vacio_habana';
+export const BALITA_SIN_HABANA = {
+  nombre: 'CILINDRO GLP SIN ENTREGA DE VACÍO — LA HABANA',
+  precio: 81.16,
+  descripcion:
+    'Precio: 81.16 USD por Zelle. No hace falta entregar cilindro vacío. Se recoge solo en Barbosa (Playa) o en el Punto de Gas de Madera (Arroyo Arena, La Lisa), La Habana. Las compras del fin de semana se recogen el lunes.',
+};
+
+/** Barbosa o Punto de Gas de Madera (Arroyo Arena): venden la balita sin recambio de La Habana. */
+export const esPuntoSinHabana = (p: Pick<PuntoRecogida, 'id' | 'nombre' | 'lugar'>) =>
+  !esPuntoHolguin(p) && /barbosa|madera|arroyo\s*arena/i.test(`${p.id} ${p.nombre} ${p.lugar}`);
+
+async function idBalitaSinHabana(): Promise<number | null> {
+  const fila = await db.config.findUnique({ where: { clave: MARCA_SIN_HABANA } });
+  const id = Number(fila?.valor);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+let sinHabanaRevisado = false;
+async function agregarBalitaSinHabana() {
+  if (sinHabanaRevisado) return;
+  if (await db.config.findUnique({ where: { clave: MARCA_SIN_HABANA } })) {
+    sinHabanaRevisado = true;
+    return;
+  }
+  // La marca se crea primero (clave única): si dos peticiones llegan a la vez, solo una crea el producto
+  try {
+    await db.config.create({ data: { clave: MARCA_SIN_HABANA, valor: 'creando' } });
+  } catch {
+    return;
+  }
+  try {
+    let producto = await db.tiendaProduct.findFirst({ where: { nombre: BALITA_SIN_HABANA.nombre }, select: { id: true } });
+    if (!producto) {
+      // Misma foto y categoría que las otras balitas
+      const modelo = await db.tiendaProduct.findFirst({
+        where: { nombre: { contains: 'ENTREGA DE VAC', mode: 'insensitive' } },
+        orderBy: { id: 'asc' },
+        select: { imagenUrl: true, categoria: true },
+      });
+      producto = await db.tiendaProduct.create({
+        data: {
+          nombre: BALITA_SIN_HABANA.nombre,
+          descripcion: BALITA_SIN_HABANA.descripcion,
+          precio: BALITA_SIN_HABANA.precio,
+          categoria: modelo?.categoria || 'combustible',
+          orden: 0,
+          activo: true,
+          imagenUrl: modelo?.imagenUrl ?? null,
+        },
+        select: { id: true },
+      });
+      console.log(`[puntos] Balita sin recambio de La Habana creada: ${producto.id}`);
+    }
+    // Se añade a Barbosa y Arroyo Arena con su PROPIA cantidad (empieza en 0): la
+    // balita que ya vendían conserva las que tenía el punto.
+    const nuevoId = producto.id;
+    // Base nueva (sin lista guardada): se guardan los puntos iniciales con sus balitas
+    if (!(await leerGuardados())) {
+      await guardarPuntos(PUNTOS_INICIALES);
+      await autoasignarBalitas(PUNTOS_INICIALES);
+    }
+    await modificarPuntos((puntos) =>
+      puntos.map((p) => {
+        if (!Array.isArray(p.productos) || !esPuntoSinHabana(p) || p.productos.includes(nuevoId)) return p;
+        const existencias: Record<string, number | null> = { ...(p.existencias || {}) };
+        if (!p.existencias && p.productos.length === 1) existencias[String(p.productos[0])] = p.existencia ?? null;
+        existencias[String(nuevoId)] = 0;
+        return normalizarCantidades({ ...p, productos: [...p.productos, nuevoId], existencias });
+      })
+    );
+    await db.config.update({ where: { clave: MARCA_SIN_HABANA }, data: { valor: String(producto.id) } });
+    sinHabanaRevisado = true;
+  } catch (e) {
+    // Se quita la marca para reintentar en la próxima petición
+    await db.config.delete({ where: { clave: MARCA_SIN_HABANA } }).catch(() => {});
+    throw e;
+  }
+}
+
 // Un punto es de Holguín si su nombre, lugar o id lo dicen
 export const esPuntoHolguin = (p: Pick<PuntoRecogida, 'id' | 'nombre' | 'lugar'>) =>
   /holgu[ií]n|banes|villa\s*nueva/i.test(`${p.id} ${p.nombre} ${p.lugar}`);
@@ -143,9 +228,11 @@ async function autoasignarBalitas(puntos: PuntoRecogida[]): Promise<PuntoRecogid
   const sinLista = puntos.filter((p) => !Array.isArray(p.productos));
   if (!sinLista.length) return puntos;
   const balitas = await db.tiendaProduct.findMany({ where: { categoria: { in: ['gas', 'combustible'] } }, select: { id: true, nombre: true } });
+  const habana = await idBalitaSinHabana();
   const con = balitas.filter((b) => /CON ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id);
-  const sin = balitas.filter((b) => /SIN ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id);
+  const sin = balitas.filter((b) => /SIN ENTREGA DE VAC/i.test(b.nombre) && b.id !== habana && !/HABANA/i.test(b.nombre)).map((b) => b.id);
   const mapa: Record<string, { productos: number[]; efectivo: number }> = {};
+  // (la sin recambio de La Habana se añade aparte, con su propia cantidad)
   for (const p of sinLista) mapa[p.id] = esPuntoHolguin(p) ? { productos: sin, efectivo: 90 } : { productos: con, efectivo: 75 };
   await db.$executeRawUnsafe(
     `UPDATE "Config" SET "valor" = (
@@ -168,6 +255,7 @@ export async function leerPuntos(): Promise<PuntoRecogida[]> {
   try {
     await agregarPuntosHolguin();
     await asignarBalitasAPuntos();
+    await agregarBalitaSinHabana();
   } catch (e) {
     console.error('[puntos] No se pudieron preparar los puntos:', e instanceof Error ? e.message : e);
   }
@@ -187,46 +275,94 @@ export async function guardarPuntos(puntos: PuntoRecogida[]) {
 }
 
 /**
- * Suma (delta > 0) o resta (delta < 0) balitas a un punto, en una sola
- * sentencia para que dos pagos o un pago y el panel no se pisen.
- * Con `crear`, un punto sin control empieza a contar desde 0.
+ * Cambia la lista de puntos guardada bloqueando la fila mientras tanto, para que
+ * dos pagos, o un pago y el panel, no se pisen.
  */
-export async function ajustarBalitasPunto(puntoId: string, delta: number, crear = false) {
+export async function modificarPuntos(cambio: (puntos: PuntoRecogida[]) => PuntoRecogida[]) {
+  await db.$transaction(async (tx) => {
+    const filas = await tx.$queryRawUnsafe<{ valor: string }[]>(`SELECT "valor" FROM "Config" WHERE "clave" = '${CLAVE}' FOR UPDATE`);
+    if (!filas[0]) return;
+    let lista: PuntoRecogida[];
+    try {
+      lista = JSON.parse(filas[0].valor);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(lista)) return;
+    await tx.$executeRawUnsafe(`UPDATE "Config" SET "valor" = $1 WHERE "clave" = '${CLAVE}'`, JSON.stringify(cambio(lista)));
+  });
+}
+
+/**
+ * Suma (delta > 0) o resta (delta < 0) balitas a un punto.
+ * Con `productoId`, a esa balita (si el punto lleva cantidad por balita); la
+ * cantidad del punto queda como la suma. Con `crear`, un punto sin control
+ * empieza a contar desde 0.
+ */
+export async function ajustarBalitasPunto(puntoId: string, delta: number, crear = false, productoId?: number) {
   if (!puntoId || !Number.isInteger(delta) || delta === 0) return;
-  await db.$executeRawUnsafe(
-    `UPDATE "Config" SET "valor" = (
-       SELECT COALESCE(jsonb_agg(
-         CASE WHEN e->>'id' = $1::text AND ($3::boolean OR jsonb_typeof(e->'existencia') = 'number')
-           THEN jsonb_set(e, '{existencia}', to_jsonb(GREATEST(COALESCE(
-             CASE WHEN jsonb_typeof(e->'existencia') = 'number' THEN (e->>'existencia')::numeric::int END, 0) + $2::int, 0)))
-           ELSE e END ORDER BY ord), '[]'::jsonb)::text
-       FROM jsonb_array_elements("valor"::jsonb) WITH ORDINALITY AS t(e, ord))
-     WHERE "clave" = '${CLAVE}'`,
-    puntoId,
-    delta,
-    crear
+  await modificarPuntos((puntos) =>
+    puntos.map((p) => {
+      if (p.id !== puntoId) return p;
+      if (productoId && tieneCantidadPropia(p, productoId)) {
+        const actual = p.existencias![String(productoId)];
+        if (typeof actual !== 'number' && !crear) return p;
+        const existencias = { ...p.existencias!, [String(productoId)]: Math.max(0, (typeof actual === 'number' ? actual : 0) + delta) };
+        return normalizarCantidades({ ...p, existencias });
+      }
+      if (typeof p.existencia !== 'number' && !crear) return p;
+      return { ...p, existencia: Math.max(0, (typeof p.existencia === 'number' ? p.existencia : 0) + delta) };
+    })
   );
 }
 
-/** Descuenta balitas vendidas del punto donde se recogen (si el punto lleva control). */
-export async function descontarBalitasPunto(puntoId: string, cantidad: number) {
+/**
+ * Descuenta balitas vendidas del punto donde se recogen (si el punto lleva control).
+ * Con `items` ("id:cant,..."), de la cantidad de cada balita cuando el punto la lleva aparte.
+ */
+export async function descontarBalitasPunto(puntoId: string, cantidad: number, items?: string | null) {
   if (!puntoId || !(cantidad > 0)) return;
-  await ajustarBalitasPunto(puntoId, -cantidad);
+  const lineas = itemsDeMetadata(items);
+  if (!lineas.length) {
+    await ajustarBalitasPunto(puntoId, -cantidad);
+    return;
+  }
+  await modificarPuntos((puntos) =>
+    puntos.map((p) => {
+      if (p.id !== puntoId) return p;
+      let q: PuntoRecogida = p;
+      let sueltas = 0;
+      for (const { id, qty } of lineas) {
+        const actual = tieneCantidadPropia(q, id) ? q.existencias![String(id)] : undefined;
+        if (typeof actual === 'number') q = { ...q, existencias: { ...q.existencias!, [String(id)]: Math.max(0, actual - qty) } };
+        else if (actual === undefined) sueltas += qty;
+      }
+      if (q !== p) q = normalizarCantidades(q);
+      if (sueltas && !q.existencias && typeof q.existencia === 'number') q = { ...q, existencia: Math.max(0, q.existencia - sueltas) };
+      return q;
+    })
+  );
 }
 
-/** Balitas apartadas por compras sin pagar de la última hora, por punto. */
-async function apartadasPorPunto(): Promise<Map<string, number>> {
+/** Balitas apartadas por compras sin pagar de la última hora, por punto (total y por balita). */
+async function apartadasPorPunto(): Promise<Map<string, { total: number; porProducto: Map<number, number> }>> {
+  const m = new Map<string, { total: number; porProducto: Map<number, number> }>();
   try {
-    const filas = await db.$queryRawUnsafe<{ puntoId: string; n: number }[]>(
-      `SELECT "puntoId", SUM("cantidad")::int AS n FROM "ReservaCilindro"
+    const filas = await db.$queryRawUnsafe<{ puntoId: string; cantidad: number; items: string | null }[]>(
+      `SELECT "puntoId", "cantidad", "items" FROM "ReservaCilindro"
        WHERE "estado" = 'pendiente_pago' AND "puntoId" IS NOT NULL
-         AND "createdAt" > NOW() - INTERVAL '${HORAS_APARTADO} hours'
-       GROUP BY "puntoId"`
+         AND "createdAt" > NOW() - INTERVAL '${HORAS_APARTADO} hours'`
     );
-    return new Map(filas.map((f) => [f.puntoId, Number(f.n) || 0]));
+    for (const f of filas) {
+      const a = m.get(f.puntoId) || { total: 0, porProducto: new Map<number, number>() };
+      a.total += Number(f.cantidad) || 0;
+      for (const { id, qty } of itemsDeMetadata(f.items)) a.porProducto.set(id, (a.porProducto.get(id) || 0) + qty);
+      m.set(f.puntoId, a);
+    }
   } catch {
-    return new Map(); // la tabla aún no existe: nada apartado
+    // la tabla aún no existe: nada apartado
   }
+  return m;
 }
 
 /**
@@ -237,16 +373,27 @@ async function apartadasPorPunto(): Promise<Map<string, number>> {
 export async function totalBalitasEnPuntos(productoId: number, puntos?: PuntoRecogida[]): Promise<number | null> {
   const activos = (puntos || (await leerPuntosDisponibles())).filter((p) => p.activo && vendeProducto(p, productoId));
   if (!activos.length) return 0;
-  if (activos.some((p) => typeof p.existencia !== 'number')) return null;
-  return activos.reduce((s, p) => s + (p.existencia as number), 0);
+  let total = 0;
+  for (const p of activos) {
+    const n = quedanDeProducto(p, productoId);
+    if (n === null) return null;
+    total += n;
+  }
+  return total;
 }
 
 /** Puntos con las balitas a la venta: la existencia menos lo apartado en la última hora. */
 export async function leerPuntosDisponibles(): Promise<PuntoRecogida[]> {
   const [puntos, apartadas] = await Promise.all([leerPuntos(), apartadasPorPunto()]);
-  return puntos.map((p) =>
-    typeof p.existencia === 'number'
-      ? { ...p, existencia: Math.max(0, p.existencia - (apartadas.get(p.id) || 0)) }
-      : p
-  );
+  return puntos.map((p) => {
+    const a = apartadas.get(p.id);
+    if (!a) return p;
+    let q = p;
+    if (p.existencias) {
+      const existencias: Record<string, number | null> = { ...p.existencias };
+      for (const [k, v] of Object.entries(existencias)) if (typeof v === 'number') existencias[k] = Math.max(0, v - (a.porProducto.get(Number(k)) || 0));
+      q = { ...q, existencias };
+    }
+    return typeof p.existencia === 'number' ? { ...q, existencia: Math.max(0, p.existencia - a.total) } : q;
+  });
 }

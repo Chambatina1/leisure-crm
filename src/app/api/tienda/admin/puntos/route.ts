@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireTienda } from '@/lib/admin-auth';
 import { db } from '@/lib/db';
 import { ajustarBalitasPunto, guardarPuntos, leerPuntos } from '@/lib/puntos-recogida';
+import { normalizarCantidades, type PuntoRecogida } from '@/lib/puntos-gas';
 
 const puntosSchema = z
   .array(
@@ -15,6 +16,8 @@ const puntosSchema = z
       // undefined = el panel no la mandó (versión vieja): se conserva la que había
       productos: z.array(z.number().int().positive()).max(50).nullable().optional(),
       precioEfectivo: z.number().positive().max(10000).nullable().optional(),
+      // Cantidad por balita (puntos que venden varias). undefined = se conserva la que había
+      existencias: z.record(z.string().regex(/^\d+$/), z.number().int().min(0).max(100000).nullable()).nullable().optional(),
     })
   )
   .max(30);
@@ -47,11 +50,21 @@ export async function PUT(request: NextRequest) {
       for (let n = 2; usados.has(id); n++) id = `${slug(p.nombre)}-${n}`;
       usados.add(id);
       const dinero = (n: number | null | undefined) => (typeof n === 'number' ? Math.round(n * 100) / 100 : null);
-      return {
+      const previo = antes.get(id);
+      const productos = Array.isArray(p.productos) ? [...new Set(p.productos)] : (previo?.productos ?? null);
+      let existencias = p.existencias === undefined ? (previo?.existencias ?? null) : p.existencias;
+      // Un punto que vendía una sola balita y pasa a vender varias: la que ya tenía
+      // conserva la cantidad del punto; las nuevas empiezan en 0.
+      if (!existencias && Array.isArray(previo?.productos) && previo.productos.length === 1) {
+        existencias = { [String(previo.productos[0])]: p.existencia ?? null };
+      }
+      const punto: PuntoRecogida = {
         id, nombre: p.nombre, lugar: p.lugar || '', activo: p.activo, existencia: p.existencia ?? null,
-        productos: Array.isArray(p.productos) ? [...new Set(p.productos)] : (antes.get(id)?.productos ?? null),
-        precioEfectivo: p.precioEfectivo === undefined ? (antes.get(id)?.precioEfectivo ?? null) : dinero(p.precioEfectivo),
+        productos,
+        precioEfectivo: p.precioEfectivo === undefined ? (previo?.precioEfectivo ?? null) : dinero(p.precioEfectivo),
+        ...(existencias ? { existencias } : {}),
       };
+      return normalizarCantidades(punto);
     });
     await guardarPuntos(puntos);
     return NextResponse.json({ ok: true, data: puntos });
@@ -61,9 +74,14 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-const sumarSchema = z.object({ id: z.string().min(1).max(60), sumar: z.number().int().min(-10000).max(10000) });
+const sumarSchema = z.object({
+  id: z.string().min(1).max(60),
+  sumar: z.number().int().min(-10000).max(10000),
+  // En puntos que venden varias balitas: a cuál se le suman
+  productoId: z.number().int().positive().optional(),
+});
 
-// PATCH /api/tienda/admin/puntos — { id, sumar }: añade (o quita) balitas a un punto
+// PATCH /api/tienda/admin/puntos — { id, sumar, productoId? }: añade (o quita) balitas a un punto
 export async function PATCH(request: NextRequest) {
   const denied = requireTienda(request);
   if (denied) return denied;
@@ -74,7 +92,7 @@ export async function PATCH(request: NextRequest) {
     if (!puntos.some((p) => p.id === v.data.id)) return NextResponse.json({ ok: false, error: 'Guarda el punto primero' }, { status: 404 });
     // Si la lista aún no está guardada en la base, se guarda antes de sumar
     if (!(await db.config.findUnique({ where: { clave: 'puntos_recogida' } }))) await guardarPuntos(puntos);
-    await ajustarBalitasPunto(v.data.id, v.data.sumar, true);
+    await ajustarBalitasPunto(v.data.id, v.data.sumar, true, v.data.productoId);
     return NextResponse.json({ ok: true, data: await leerPuntos() });
   } catch (error) {
     console.error('Error sumando balitas al punto:', error);
