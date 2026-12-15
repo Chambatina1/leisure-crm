@@ -71,16 +71,6 @@ export async function POST(request: NextRequest) {
     const total = centavos / 100;
     const resumen = lineas.map((l) => `${l.qty}x ${l.p.nombre} ($${l.precio.toFixed(2)})`).join(', ');
     const gas = lineas.filter((l) => esBalitaGas(l.p.nombre));
-    const centavos = lineas.reduce((s, l) => s + Math.round(l.p.precio * 100) * l.qty, 0);
-
-    // Pago con saldo: comprobar antes de crear nada (se vuelve a comprobar al cobrar)
-    const billetera = data.pagarConSaldo ? await billeteraDeUsuario(cliente.id) : null;
-    if (billetera) {
-      const saldo = await saldoCentavos(billetera.id);
-      if (saldo < centavos) {
-        return fallo({ sinSaldo: true, saldo: saldo / 100, error: `Tu saldo es ${usd(saldo)} y la compra cuesta ${usd(centavos)}. Recarga tu billetera o paga por Zelle.` }, 402);
-      }
-    }
 
     // Pago con saldo: comprobar antes de crear nada (se vuelve a comprobar al cobrar)
     const billetera = data.pagarConSaldo ? await billeteraDeUsuario(cliente.id) : null;
