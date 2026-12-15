@@ -19,6 +19,7 @@ import { toast } from 'sonner';
 import { AceptarReferencia } from './aceptar-referencia';
 import { PasosZelle } from './pasos-zelle';
 import { GuiaPagoBalita, ComoComprarBalita } from './guia-pago-balita';
+import { PagarConPayPal, usePayPalActivo, type PagoPayPalOk } from './pagar-paypal';
 
 interface PedidoData {
   nombreComprador: string;
@@ -83,6 +84,8 @@ export function PedidoForm() {
   // Billetera: si el saldo alcanza, se puede pagar sin mandar un Zelle nuevo
   const { datos: billetera } = useBilletera(pagaConZelle);
   const alcanzaSaldo = !!billetera && Math.round(billetera.saldo * 100) >= Math.round(totalCarrito * 100);
+  // PayPal: solo aparece si el servidor tiene las credenciales puestas
+  const paypalActivo = usePayPalActivo() && pagaConZelle;
   // Los puntos los define el administrador en Tienda → Puntos de recogida
   useEffect(() => {
     if (!llevaGas) return;
@@ -157,7 +160,7 @@ export function PedidoForm() {
 
   // Pago por Zelle: el servidor crea la compra y devuelve la referencia que
   // el cliente escribe en la nota del Zelle. Las balitas se confirman solas.
-  const pagarConZelle = async (conSaldo = false) => {
+  const pagarConZelle = async (conSaldo = false, conPayPal = false) => {
     const res = await fetch('/api/tienda/zelle', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -175,7 +178,7 @@ export function PedidoForm() {
     }
     if (json.ok) {
       useCartStore.getState().clear();
-      setPagoZelle(json.data);
+      setPagoZelle({ ...json.data, metodo: conPayPal ? 'paypal' : 'zelle' });
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -186,11 +189,11 @@ export function PedidoForm() {
     } else toast.error(json.error || 'No se pudo crear la compra');
   };
 
-  const handleSubmit = async (conSaldo = false) => {
+  const handleSubmit = async (conSaldo = false, conPayPal = false) => {
     if (!validate()) return;
     setSaving(true);
     try {
-      if (pagaConZelle) return await pagarConZelle(conSaldo);
+      if (pagaConZelle) return await pagarConZelle(conSaldo, conPayPal);
       const url = isEdit ? `/api/pedidos/${selectedPedidoId}` : '/api/pedidos';
       const method = isEdit ? 'PUT' : 'POST';
       const res = await fetch(url, {
@@ -553,7 +556,9 @@ export function PedidoForm() {
           )}
           {pagaConZelle && (
             <p className="text-sm text-zinc-600 rounded-lg bg-zinc-50 border border-zinc-200 px-3 py-2 mt-4">
-              Al continuar te damos el correo de Zelle, el monto y una referencia. El pago lo haces desde la app de tu banco.
+              {paypalActivo
+                ? 'Paga por Zelle desde la app de tu banco (te damos el correo, el monto y una referencia) o con PayPal, con tu cuenta PayPal o tarjeta.'
+                : 'Al continuar te damos el correo de Zelle, el monto y una referencia. El pago lo haces desde la app de tu banco.'}
             </p>
           )}
           <div className="flex flex-col sm:flex-row gap-3 pt-4">
@@ -571,6 +576,17 @@ export function PedidoForm() {
               )}
               {isEdit ? 'Actualizar Pedido' : pagaConZelle ? `Pagar $${totalCarrito.toFixed(2)} por Zelle` : 'Crear Pedido'}
             </Button>
+            {paypalActivo && (
+              <Button
+                onClick={() => handleSubmit(false, true)}
+                disabled={saving}
+                data-testid="boton-pagar-paypal"
+                className="bg-[#ffc439] hover:bg-[#f2b72a] text-[#003087] w-full sm:w-auto h-auto min-h-12 py-3 whitespace-normal text-base font-bold"
+              >
+                {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
+                Pagar ${totalCarrito.toFixed(2)} con PayPal
+              </Button>
+            )}
             <Button variant="outline" onClick={handleCancel} className="w-full sm:w-auto">
               Cancelar
             </Button>
@@ -586,6 +602,8 @@ export function PedidoForm() {
 
 interface PagoZelle {
   tipo: 'balitas' | 'pedido';
+  /** Cómo eligió pagar el cliente (puede cambiarlo en la pantalla de pago) */
+  metodo?: 'zelle' | 'paypal';
   pagadoConSaldo?: boolean;
   saldo?: number;
   pin?: string;
@@ -636,9 +654,56 @@ function Paso({ n, titulo, children }: { n: number; titulo: string; children?: R
   );
 }
 
-function ResultadoZelle({ pago, onVolver }: { pago: PagoZelle; onVolver: () => void }) {
+function ResultadoZelle({ pago: inicial, onVolver }: { pago: PagoZelle; onVolver: () => void }) {
+  const [metodo, setMetodo] = useState<'zelle' | 'paypal'>(inicial.metodo || 'zelle');
+  const [pagadoPayPal, setPagadoPayPal] = useState<PagoPayPalOk | null>(null);
+  const paypalActivo = usePayPalActivo();
+  const pago: PagoZelle = pagadoPayPal
+    ? { ...inicial, pin: pagadoPayPal.pin ?? inicial.pin, correo: pagadoPayPal.correo, puntoRecogida: pagadoPayPal.puntoRecogida || inicial.puntoRecogida, recogida: pagadoPayPal.recogida || inicial.recogida }
+    : inicial;
   const balitas = pago.tipo === 'balitas';
-  if (pago.pagadoConSaldo) {
+  const irAPayPal = () => { setMetodo('paypal'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const ofrecerPayPal = paypalActivo && !pago.pagadoConSaldo ? (
+    <div className="rounded-xl border-2 border-[#ffc439] bg-amber-50/60 px-4 py-3">
+      <p className="font-semibold text-[#003087]">¿No tienes Zelle?</p>
+      <p className="text-sm text-zinc-600">Paga la misma compra {pago.referencia} con PayPal o tarjeta. Queda pagada al momento.</p>
+      <Button onClick={irAPayPal} data-testid="cambiar-a-paypal" className="mt-2 w-full h-11 font-bold bg-[#ffc439] hover:bg-[#f2b72a] text-[#003087]">Pagar con PayPal</Button>
+    </div>
+  ) : null;
+
+  if (metodo === 'paypal' && !pagadoPayPal && !pago.pagadoConSaldo) {
+    return (
+      <div className="max-w-xl mx-auto px-4 sm:px-6 py-6 pb-28 md:pb-8">
+        <Card className="border-[#ffc439]">
+          <CardContent className="p-5 sm:p-6 space-y-4">
+            <div>
+              <h1 className="text-xl font-bold text-zinc-900">Paga tu compra {pago.referencia} con PayPal</h1>
+              <p className="text-sm text-zinc-600">{pago.resumen}</p>
+            </div>
+            <div className="rounded-xl bg-[#071a46] text-white px-4 py-3 flex items-center justify-between">
+              <span className="text-sm">Total a pagar</span>
+              <span className="text-2xl font-black text-[#7ed957]">${pago.montoUsd.toFixed(2)}</span>
+            </div>
+            {pago.puntoRecogida && <Dato etiqueta="Recoges en" valor={pago.puntoRecogida} />}
+            <p className="text-sm text-zinc-600">
+              {balitas
+                ? 'Al terminar el pago en PayPal, la compra queda pagada al momento y te mostramos el PIN de recogida (también te llega por correo).'
+                : 'Al terminar el pago en PayPal, el pedido queda pagado y te contactamos para coordinar la entrega.'}
+            </p>
+            <PagarConPayPal referencia={pago.referencia} onPagado={setPagadoPayPal} />
+            <p className="text-xs text-zinc-500">El cobro aparece a nombre de Leisure Exporting LLC.</p>
+            <div className="grid gap-2">
+              <Button variant="outline" onClick={() => setMetodo('zelle')} data-testid="cambiar-a-zelle">Prefiero pagar por Zelle</Button>
+              <Button variant="ghost" onClick={onVolver}>Volver a la tienda</Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  if (pago.pagadoConSaldo || pagadoPayPal) {
+    const conPayPal = !!pagadoPayPal;
     return (
       <div className="max-w-xl mx-auto px-4 sm:px-6 py-8 pb-28 md:pb-8">
         <Card className="border-emerald-300">
@@ -646,7 +711,7 @@ function ResultadoZelle({ pago, onVolver }: { pago: PagoZelle; onVolver: () => v
             <div className="flex items-center gap-3">
               <CheckCircle2 className="h-9 w-9 text-[#55b949] shrink-0" />
               <div>
-                <h1 className="text-xl font-bold text-zinc-900">¡Compra {pago.referencia} pagada con tu saldo!</h1>
+                <h1 className="text-xl font-bold text-zinc-900">¡Compra {pago.referencia} pagada {conPayPal ? 'con PayPal' : 'con tu saldo'}!</h1>
                 <p className="text-sm text-zinc-600">{pago.resumen}</p>
               </div>
             </div>
@@ -662,7 +727,7 @@ function ResultadoZelle({ pago, onVolver }: { pago: PagoZelle; onVolver: () => v
             {!balitas && <p className="text-sm text-zinc-600">Ya recibimos el pago. Te contactamos para coordinar la entrega.</p>}
             {typeof pago.saldo === 'number' && <Dato etiqueta="Saldo que te queda" valor={`$${pago.saldo.toFixed(2)}`} />}
             <div className="grid gap-2">
-              <Button variant="outline" onClick={() => useAppStore.getState().setCurrentView('billetera')}><Wallet className="h-4 w-4 mr-2" />Ver mi billetera</Button>
+              {!conPayPal && <Button variant="outline" onClick={() => useAppStore.getState().setCurrentView('billetera')}><Wallet className="h-4 w-4 mr-2" />Ver mi billetera</Button>}
               <Button onClick={onVolver} className="bg-[#123d83] hover:bg-[#071a46] text-white">Volver a la tienda</Button>
             </div>
           </CardContent>
@@ -682,6 +747,7 @@ function ResultadoZelle({ pago, onVolver }: { pago: PagoZelle; onVolver: () => v
           recogida={pago.recogida}
           onVerEstado={() => useAppStore.getState().setCurrentView('reserva-cilindro')}
         />
+        {ofrecerPayPal}
         <Button onClick={onVolver} variant="outline" className="w-full h-11 font-bold text-[#123d83]"><ArrowLeft className="h-4 w-4 mr-1.5" />Volver a la tienda</Button>
       </div>
     );
@@ -710,6 +776,8 @@ function ResultadoZelle({ pago, onVolver }: { pago: PagoZelle; onVolver: () => v
           />
 
           {pago.puntoRecogida && <Dato etiqueta="Recoges en" valor={pago.puntoRecogida} />}
+
+          {ofrecerPayPal}
 
           <div className="grid gap-2">
             {balitas && (

@@ -6,6 +6,7 @@ import { useCartStore, cartCount, cartTotal } from './cart-store';
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { ShoppingCart, Minus, Plus, Trash2, Banknote, ImageIcon, Lock } from 'lucide-react';
+import { usePayPalActivo } from './pagar-paypal';
 
 // Botón del carrito con el número de productos (para el menú y la tienda)
 export function CartButton({ className = '' }: { className?: string }) {
@@ -33,6 +34,7 @@ export function CartSheet() {
   const { items, open, setOpen, setQty, remove } = useCartStore();
   const goToComprar = useAppStore((s) => s.goToComprar);
   const total = cartTotal(items);
+  const conPayPal = usePayPalActivo();
 
   // Recuperar el carrito guardado en el navegador
   useEffect(() => {
@@ -109,10 +111,10 @@ export function CartSheet() {
               <span className="text-2xl font-black text-[#071a46]">${total.toFixed(2)}</span>
             </div>
             <Button onClick={pagar} className="w-full h-12 bg-[#55b949] hover:bg-[#348f39] text-white text-base font-bold">
-              <Banknote className="h-5 w-5 mr-2" /> Pagar por Zelle
+              <Banknote className="h-5 w-5 mr-2" /> {conPayPal ? 'Ir a pagar' : 'Pagar por Zelle'}
             </Button>
             <p className="text-xs text-zinc-500 text-center flex items-center justify-center gap-1">
-              <Lock className="h-3 w-3" /> Primero pedimos los datos; luego te damos el correo de Zelle y la referencia.
+              <Lock className="h-3 w-3" /> {conPayPal ? 'Primero pedimos los datos; luego pagas por Zelle o con PayPal.' : 'Primero pedimos los datos; luego te damos el correo de Zelle y la referencia.'}
             </p>
             <Button variant="ghost" onClick={() => setOpen(false)} className="w-full text-zinc-600">Seguir comprando</Button>
           </div>
