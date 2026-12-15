@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getCliente, respuestaSinRegistro } from '@/lib/cliente-auth';
-import { esBalitaGas, quedanEnPunto, textoPunto } from '@/lib/puntos-gas';
+import { esBalitaGas, puntosParaProductos, quedanEnPunto, textoPunto } from '@/lib/puntos-gas';
 import { leerPuntosDisponibles } from '@/lib/puntos-recogida';
 import { existenciasDisponibles, itemsAMetadata } from '@/lib/existencia';
 import {
@@ -66,11 +66,21 @@ export async function POST(request: NextRequest) {
       return fallo({ error: 'Hay productos en el carrito que no se pagan por aquí.' }, 400);
     }
 
-    const lineas = productos.map((p) => ({ p, qty: cantidades.get(p.id)! }));
-    const total = lineas.reduce((s, l) => s + Math.round(l.p.precio * 100) * l.qty, 0) / 100;
-    const resumen = lineas.map((l) => `${l.qty}x ${l.p.nombre} ($${l.p.precio.toFixed(2)})`).join(', ');
+    const lineas = productos.map((p) => ({ p, qty: cantidades.get(p.id)!, precio: p.precio }));
+    const centavos = lineas.reduce((s, l) => s + Math.round(l.precio * 100) * l.qty, 0);
+    const total = centavos / 100;
+    const resumen = lineas.map((l) => `${l.qty}x ${l.p.nombre} ($${l.precio.toFixed(2)})`).join(', ');
     const gas = lineas.filter((l) => esBalitaGas(l.p.nombre));
     const centavos = lineas.reduce((s, l) => s + Math.round(l.p.precio * 100) * l.qty, 0);
+
+    // Pago con saldo: comprobar antes de crear nada (se vuelve a comprobar al cobrar)
+    const billetera = data.pagarConSaldo ? await billeteraDeUsuario(cliente.id) : null;
+    if (billetera) {
+      const saldo = await saldoCentavos(billetera.id);
+      if (saldo < centavos) {
+        return fallo({ sinSaldo: true, saldo: saldo / 100, error: `Tu saldo es ${usd(saldo)} y la compra cuesta ${usd(centavos)}. Recarga tu billetera o paga por Zelle.` }, 402);
+      }
+    }
 
     // Pago con saldo: comprobar antes de crear nada (se vuelve a comprobar al cobrar)
     const billetera = data.pagarConSaldo ? await billeteraDeUsuario(cliente.id) : null;
@@ -103,8 +113,17 @@ export async function POST(request: NextRequest) {
       if (!/^\d{11}$/.test(carnet)) {
         return fallo({ error: { carnetDestinatario: ['El carnet de quien recoge debe tener 11 dígitos'] } }, 400);
       }
-      const punto = (await leerPuntosDisponibles()).find((p) => p.activo && p.id === data.puntoRecogida);
+      // Cada balita se recoge solo en sus puntos (con recambio en La Habana, sin recambio en Holguín)
+      const idsGas = gas.map((l) => l.p.id);
+      const activos = (await leerPuntosDisponibles()).filter((p) => p.activo);
+      if (!puntosParaProductos(activos, idsGas).length) {
+        return fallo({ error: 'Estas balitas se recogen en puntos distintos. Cómpralas por separado.' }, 400);
+      }
+      const punto = activos.find((p) => p.id === data.puntoRecogida);
       if (!punto) return fallo({ faltaPunto: true, error: 'Elige dónde vas a recoger la balita de gas' }, 400);
+      if (!puntosParaProductos([punto], idsGas).length) {
+        return fallo({ faltaPunto: true, error: `Esa balita no se recoge en ${punto.nombre}. Elige uno de los puntos que se muestran.` }, 400);
+      }
       const enPunto = quedanEnPunto(punto);
       if (enPunto !== null && balitas > enPunto) {
         return fallo(

@@ -81,15 +81,19 @@ export async function existenciasDisponibles(ids?: number[]): Promise<Map<number
 
   // Balitas de gas: si los puntos de recogida llevan cantidad, la tienda vende la suma de los puntos
   try {
-    const { totalBalitasEnPuntos } = await import('@/lib/puntos-recogida');
+    const { totalBalitasEnPuntos, leerPuntosDisponibles } = await import('@/lib/puntos-recogida');
     const { esBalitaGas } = await import('@/lib/puntos-gas');
-    const total = await totalBalitasEnPuntos();
-    if (total !== null && stock.size) {
+    if (stock.size) {
       const filas = await db.$queryRawUnsafe<{ id: number; nombre: string }[]>(
         `SELECT "id", "nombre" FROM "TiendaProduct" WHERE "id" = ANY($1::int[])`,
         [...stock.keys()]
       );
-      for (const f of filas) if (esBalitaGas(f.nombre)) stock.set(Number(f.id), total);
+      const balitas = filas.filter((f) => esBalitaGas(f.nombre));
+      const puntos = balitas.length ? await leerPuntosDisponibles() : [];
+      for (const f of balitas) {
+        const total = await totalBalitasEnPuntos(Number(f.id), puntos);
+        if (total !== null) stock.set(Number(f.id), total);
+      }
     }
   } catch (e) {
     console.error('[existencia] No se pudo leer la existencia de los puntos:', e instanceof Error ? e.message : e);

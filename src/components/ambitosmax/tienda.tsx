@@ -23,7 +23,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { quedanEnPunto, type PuntoRecogida } from '@/lib/puntos-gas';
+import { quedanEnPunto, vendeProducto, type PuntoRecogida } from '@/lib/puntos-gas';
 
 interface Product { id: number; nombre: string; descripcion: string | null; precio: number; categoria: string; imagenUrl: string | null; tiktokUrl: string | null; existencia?: number | null; }
 interface GroupedProducts { [category: string]: Product[]; }
@@ -244,17 +244,17 @@ export function Tienda() {
               <CardContent className="pt-0 space-y-2">
                 {product.existencia != null && product.existencia <= 0 ? (
                   <Button disabled className="w-full text-sm font-bold">Agotado</Button>
-                ) : /CILINDRO/i.test(product.nombre) && puntos.length > 0 && puntos.every((pt) => quedanEnPunto(pt) === 0) ? (
+                ) : /CILINDRO/i.test(product.nombre) && puntos.length > 0 && puntos.filter((pt) => vendeProducto(pt, product.id)).every((pt) => quedanEnPunto(pt) === 0) ? (
                   <Button disabled className="w-full text-sm font-bold">Agotado en todos los puntos</Button>
                 ) : /CILINDRO/i.test(product.nombre) ? (
                   <>
                     {product.existencia != null && (
                       <div className="text-sm font-bold text-emerald-700">Quedan {product.existencia}</div>
                     )}
-                    <div className="text-xs text-emerald-600 font-medium">✓ Recogida en punto de gas (lo eliges al pagar)</div>
-                    {puntos.some((pt) => quedanEnPunto(pt) !== null) && (
+                    <div className="text-xs text-emerald-600 font-medium">✓ Se recoge en {puntos.filter((pt) => vendeProducto(pt, product.id)).length === 1 ? 'este punto' : 'uno de estos puntos (lo eliges al pagar)'}:</div>
+                    {puntos.some((pt) => vendeProducto(pt, product.id)) && (
                       <ul className="text-xs text-zinc-600 space-y-0.5">
-                        {puntos.map((pt) => {
+                        {puntos.filter((pt) => vendeProducto(pt, product.id)).map((pt) => {
                           const q = quedanEnPunto(pt);
                           return (
                             <li key={pt.id} className="flex justify-between gap-2">
