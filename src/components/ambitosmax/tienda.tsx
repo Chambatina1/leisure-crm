@@ -244,7 +244,7 @@ export function Tienda() {
               <CardContent className="pt-0 space-y-2">
                 {product.existencia != null && product.existencia <= 0 ? (
                   <Button disabled className="w-full text-sm font-bold">Agotado</Button>
-                ) : /CILINDRO/i.test(product.nombre) && puntos.length > 0 && puntos.filter((pt) => vendeProducto(pt, product.id)).every((pt) => quedanEnPunto(pt) === 0) ? (
+                ) : /CILINDRO/i.test(product.nombre) && puntos.length > 0 && puntos.filter((pt) => vendeProducto(pt, product.id)).every((pt) => quedanEnPunto(pt, [product.id]) === 0) ? (
                   <Button disabled className="w-full text-sm font-bold">Agotado en todos los puntos</Button>
                 ) : /CILINDRO/i.test(product.nombre) ? (
                   <>
@@ -255,7 +255,7 @@ export function Tienda() {
                     {puntos.some((pt) => vendeProducto(pt, product.id)) && (
                       <ul className="text-xs text-zinc-600 space-y-0.5">
                         {puntos.filter((pt) => vendeProducto(pt, product.id)).map((pt) => {
-                          const q = quedanEnPunto(pt);
+                          const q = quedanEnPunto(pt, [product.id]);
                           return (
                             <li key={pt.id} className="flex justify-between gap-2">
                               <span className="truncate">{pt.nombre}</span>

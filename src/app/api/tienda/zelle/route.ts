@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getCliente, respuestaSinRegistro } from '@/lib/cliente-auth';
-import { esBalitaGas, puntosParaProductos, quedanEnPunto, textoPunto } from '@/lib/puntos-gas';
+import { esBalitaGas, puntosParaProductos, quedanDeProducto, quedanEnPunto, textoPunto, tieneCantidadPropia } from '@/lib/puntos-gas';
 import { leerPuntosDisponibles } from '@/lib/puntos-recogida';
 import { existenciasDisponibles, itemsAMetadata } from '@/lib/existencia';
 import {
@@ -103,7 +103,7 @@ export async function POST(request: NextRequest) {
       if (!/^\d{11}$/.test(carnet)) {
         return fallo({ error: { carnetDestinatario: ['El carnet de quien recoge debe tener 11 dígitos'] } }, 400);
       }
-      // Cada balita se recoge solo en sus puntos (con recambio en La Habana, sin recambio en Holguín)
+      // Cada balita se recoge solo en sus puntos (ver Config puntos_recogida → productos)
       const idsGas = gas.map((l) => l.p.id);
       const activos = (await leerPuntosDisponibles()).filter((p) => p.activo);
       if (!puntosParaProductos(activos, idsGas).length) {
@@ -114,7 +114,24 @@ export async function POST(request: NextRequest) {
       if (!puntosParaProductos([punto], idsGas).length) {
         return fallo({ faltaPunto: true, error: `Esa balita no se recoge en ${punto.nombre}. Elige uno de los puntos que se muestran.` }, 400);
       }
-      const enPunto = quedanEnPunto(punto);
+      // Cada balita contra su propia cantidad en el punto (si el punto la lleva aparte)
+      for (const l of gas) {
+        if (!tieneCantidadPropia(punto, l.p.id)) continue;
+        const hay = quedanDeProducto(punto, l.p.id);
+        const pide = gas.filter((x) => x.p.id === l.p.id).reduce((s, x) => s + x.qty, 0);
+        if (hay !== null && pide > hay) {
+          return fallo(
+            {
+              faltaPunto: true,
+              error: hay > 0
+                ? `En ${punto.nombre} solo quedan ${hay} de "${l.p.nombre}". Elige otro punto o ajusta tu carrito.`
+                : `En ${punto.nombre} no quedan "${l.p.nombre}". Elige otro punto.`,
+            },
+            409
+          );
+        }
+      }
+      const enPunto = quedanEnPunto(punto, idsGas);
       if (enPunto !== null && balitas > enPunto) {
         return fallo(
           {

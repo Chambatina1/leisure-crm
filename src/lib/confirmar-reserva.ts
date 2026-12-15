@@ -64,7 +64,7 @@ export async function confirmarReservaCilindro(
 
   // Los cilindros pagados salen de la existencia del punto elegido
   if (reserva.puntoId) {
-    await descontarBalitasPunto(reserva.puntoId, reserva.cantidad).catch((e) =>
+    await descontarBalitasPunto(reserva.puntoId, reserva.cantidad, reserva.items).catch((e) =>
       console.error('[cilindros] No se pudo descontar del punto:', e instanceof Error ? e.message : e)
     );
   }
