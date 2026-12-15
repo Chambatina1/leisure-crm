@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Envíos Marítimos a Cuba — La Opción Más Económica",
   description: "Envía grandes volúmenes por mar con las mejores tarifas",
   alternates: { canonical: '/envios-maritimos-a-cuba' },

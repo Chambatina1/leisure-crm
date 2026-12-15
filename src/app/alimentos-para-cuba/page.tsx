@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Alimentos para Cuba — Envía Comida a Tu Familia",
   description: "Desde misceláneas hasta paquetes de comida completa",
   alternates: { canonical: '/alimentos-para-cuba' },

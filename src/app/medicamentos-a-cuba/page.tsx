@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Medicamentos a Cuba — Envío Rápido y Seguro",
   description: "Envía medicamentos con nuestro servicio aéreo prioritario",
   alternates: { canonical: '/medicamentos-a-cuba' },

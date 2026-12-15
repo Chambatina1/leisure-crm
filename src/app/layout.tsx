@@ -26,8 +26,8 @@ export const metadata: Metadata = {
     "Compras desde Estados Unidos y se entrega en Cuba: balitas de gas, diésel, gasolina y triciclos.",
   keywords: [
     "balitas de gas en Cuba", "balita de gas Cuba", "diésel y gasolina en Cuba", "gasolina en Cuba", "diésel en Cuba", "cilindro de gas La Habana", "gas licuado Cuba", "comprar gas para Cuba",
-    "combustible Cuba", "diésel Cuba", "gasolina Cuba", "envíos a Cuba", "tienda online Cuba",
-    "electrodomésticos para Cuba", "motos eléctricas Cuba", "plantas eléctricas Cuba", "Ambitosmax",
+    "combustible Cuba", "diésel Cuba", "gasolina Cuba", "tienda online Cuba",
+    "triciclos Cuba", "Ambitosmax",
   ],
   alternates: { canonical: "/" },
   openGraph: {

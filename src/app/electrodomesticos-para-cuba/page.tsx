@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Electrodomésticos para Cuba — Neveras, Cocinas y Más",
   description: "Los mejores precios en electrodomésticos con entrega en Cuba",
   alternates: { canonical: '/electrodomesticos-para-cuba' },

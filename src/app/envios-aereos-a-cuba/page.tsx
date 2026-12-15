@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Envíos Aéreos a Cuba — La Opción Más Rápida",
   description: "Tu paquete en Cuba en 3-7 días hábiles",
   alternates: { canonical: '/envios-aereos-a-cuba' },

@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Comprar para Cuba — Tienda Online con Entrega",
   description: "Compra online y nosotros lo entregamos en Cuba",
   alternates: { canonical: '/comprar-para-cuba' },
