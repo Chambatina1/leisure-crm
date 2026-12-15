@@ -160,6 +160,14 @@ async function agregarBalitaSinHabana() {
     return;
   }
   // La marca se crea primero (clave única): si dos peticiones llegan a la vez, solo una crea el producto
+  // Si en La Habana ya se vende a mano una balita sin recambio (un punto con varias
+  // balitas), no se crea otra: se respeta lo que puso el administrador.
+  const yaPuestos = await leerGuardados();
+  if (yaPuestos?.some((p) => esPuntoSinHabana(p) && Array.isArray(p.productos) && p.productos.length > 1)) {
+    await db.config.upsert({ where: { clave: MARCA_SIN_HABANA }, update: {}, create: { clave: MARCA_SIN_HABANA, valor: 'ya-puesta-a-mano' } });
+    sinHabanaRevisado = true;
+    return;
+  }
   try {
     await db.config.create({ data: { clave: MARCA_SIN_HABANA, valor: 'creando' } });
   } catch {
@@ -214,6 +222,29 @@ async function agregarBalitaSinHabana() {
   }
 }
 
+/**
+ * Puntos que venden varias balitas pero aún tienen un solo número compartido:
+ * ese número pasa a la balita CON recambio (la que ya se vendía allí) y las demás
+ * empiezan en 0, para que el administrador ponga la cantidad de cada una.
+ * Solo toca esos puntos; después cada balita lleva su propia cantidad.
+ */
+async function separarCantidades() {
+  const guardados = await leerGuardados();
+  if (!guardados?.some((p) => Array.isArray(p.productos) && p.productos.length > 1 && !p.existencias)) return;
+  const balitas = await db.tiendaProduct.findMany({ where: { categoria: { in: ['gas', 'combustible'] } }, select: { id: true, nombre: true } });
+  const conRecambio = new Set(balitas.filter((b) => /CON ENTREGA DE VAC/i.test(b.nombre)).map((b) => b.id));
+  await modificarPuntos((puntos) =>
+    puntos.map((p) => {
+      if (!Array.isArray(p.productos) || p.productos.length < 2 || p.existencias) return p;
+      const principal = p.productos.find((id) => conRecambio.has(id)) ?? p.productos[0];
+      const existencias: Record<string, number | null> = {};
+      for (const id of p.productos) existencias[String(id)] = id === principal ? (p.existencia ?? null) : 0;
+      console.log(`[puntos] Cantidad separada por balita en ${p.id}: ${JSON.stringify(existencias)}`);
+      return normalizarCantidades({ ...p, existencias });
+    })
+  );
+}
+
 // Un punto es de Holguín si su nombre, lugar o id lo dicen
 export const esPuntoHolguin = (p: Pick<PuntoRecogida, 'id' | 'nombre' | 'lugar'>) =>
   /holgu[ií]n|banes|villa\s*nueva/i.test(`${p.id} ${p.nombre} ${p.lugar}`);
@@ -256,6 +287,7 @@ export async function leerPuntos(): Promise<PuntoRecogida[]> {
     await agregarPuntosHolguin();
     await asignarBalitasAPuntos();
     await agregarBalitaSinHabana();
+    await separarCantidades();
   } catch (e) {
     console.error('[puntos] No se pudieron preparar los puntos:', e instanceof Error ? e.message : e);
   }
