@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Paquetería a Cuba — Servicio de Paquetes desde EE.UU.",
   description: "Envía paquetes de cualquier tamaño a Cuba con tarifas competitivas",
   alternates: { canonical: '/paqueteria-a-cuba' },

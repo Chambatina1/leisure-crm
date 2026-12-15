@@ -9,12 +9,12 @@ export const revalidate = 3600;
 
 const T = 'Tienda online para Cuba — Compra en EE.UU., entrega en Cuba';
 const D =
-  'Catálogo de Ambitosmax: electrodomésticos, plantas eléctricas, motos, bicicletas, teléfonos, alimentos y cilindros de gas para tu familia en Cuba. Precios en USD.';
+  'Compras desde Estados Unidos y se entrega en Cuba: balitas de gas, diésel, gasolina y triciclos.';
 
 export const metadata: Metadata = {
   title: T,
   description: D,
-  keywords: ['tienda online Cuba', 'comprar para Cuba', 'electrodomésticos Cuba', 'plantas eléctricas Cuba', 'motos eléctricas Cuba', 'regalos para Cuba'],
+  keywords: ['tienda online Cuba', 'comprar para Cuba', 'balitas de gas Cuba', 'diésel Cuba', 'gasolina Cuba', 'triciclos Cuba'],
   alternates: { canonical: '/tienda-cuba' },
   openGraph: { url: '/tienda-cuba', images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Ambitosmax' }], title: T, description: D, type: 'website', siteName: 'Ambitosmax', locale: 'es_US' },
 };
@@ -71,7 +71,7 @@ export default async function Page() {
       ruta="/tienda-cuba"
       titulo="Tienda online para Cuba"
       subtitulo={`${productos.length} productos · compra en EE.UU. y tu familia recibe en Cuba`}
-      descripcion="Elige el producto, págalo desde Estados Unidos y lo entregamos en Cuba. Electrodomésticos, plantas eléctricas, motos y bicicletas, teléfonos, alimentos, insumos y cilindros de gas."
+      descripcion="Compras desde Estados Unidos y se entrega en Cuba: balitas de gas, diésel, gasolina y triciclos."
       beneficios={['Precios en USD', 'Entrega en Cuba', 'Pago desde EE.UU.', 'Atención en español']}
       faqs={[]}
     >

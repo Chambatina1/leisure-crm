@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Envíos a Cuba desde Miami — Rápidos y Seguros",
   description: "Envía paquetes, comida, electrodomésticos y más a tu familia en Cuba con garantía de entrega",
   alternates: { canonical: '/envios-a-cuba' },

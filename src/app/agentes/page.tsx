@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Agentes de Ambitosmax — Nuestra Red en Cuba",
   description: "Conoce nuestros agentes y agencias en toda la isla",
   alternates: { canonical: '/agentes' },
