@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Recogida a Domicilio en Miami — Servicio de Pickup",
   description: "Recogemos tus paquetes en tu casa u oficina",
   alternates: { canonical: '/recogida-a-domicilio' },

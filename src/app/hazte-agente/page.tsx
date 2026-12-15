@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { SeoPage } from '@/components/ambitosmax/seo-page';
+import { NO_INDEXAR } from '@/lib/seo-paginas';
 
 export const metadata: Metadata = {
+  robots: NO_INDEXAR,
   title: "Hazte Agente — Únete a la Red Ambitosmax",
   description: "Genera ingresos enviando paquetes a Cuba desde tu ciudad",
   alternates: { canonical: '/hazte-agente' },

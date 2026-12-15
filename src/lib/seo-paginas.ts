@@ -6,18 +6,14 @@ export const PAGINAS_SEO: { url: string; titulo: string; prioridad: number; frec
   { url: '/gas-para-cuba', titulo: 'Balitas de gas para Cuba', prioridad: 0.95, frecuencia: 'daily' },
   { url: '/diesel-y-gasolina-en-cuba', titulo: 'Diésel y gasolina en Cuba', prioridad: 1.0, frecuencia: 'daily' },
   { url: '/tienda-cuba', titulo: 'Tienda online para Cuba', prioridad: 0.95, frecuencia: 'daily' },
-  { url: '/envios-a-cuba', titulo: 'Envíos a Cuba', prioridad: 0.9, frecuencia: 'weekly' },
-  { url: '/paqueteria-a-cuba', titulo: 'Paquetería a Cuba', prioridad: 0.9, frecuencia: 'weekly' },
-  { url: '/comprar-para-cuba', titulo: 'Comprar para Cuba', prioridad: 0.9, frecuencia: 'weekly' },
-  { url: '/medicamentos-a-cuba', titulo: 'Medicamentos a Cuba', prioridad: 0.9, frecuencia: 'weekly' },
-  { url: '/envios-maritimos-a-cuba', titulo: 'Envíos marítimos a Cuba', prioridad: 0.8, frecuencia: 'weekly' },
-  { url: '/envios-aereos-a-cuba', titulo: 'Envíos aéreos a Cuba', prioridad: 0.8, frecuencia: 'weekly' },
-  { url: '/alimentos-para-cuba', titulo: 'Alimentos para Cuba', prioridad: 0.8, frecuencia: 'weekly' },
-  { url: '/electrodomesticos-para-cuba', titulo: 'Electrodomésticos para Cuba', prioridad: 0.8, frecuencia: 'weekly' },
-  { url: '/hazte-agente', titulo: 'Hazte agente', prioridad: 0.7, frecuencia: 'monthly' },
-  { url: '/agentes', titulo: 'Agentes', prioridad: 0.6, frecuencia: 'monthly' },
-  { url: '/recogida-a-domicilio', titulo: 'Recogida a domicilio', prioridad: 0.7, frecuencia: 'monthly' },
 ];
+
+/**
+ * Páginas antiguas de otros servicios (envíos, paquetería, alimentos, recogida…).
+ * Siguen abiertas para quien tenga el enlace, pero no van en el sitemap y
+ * llevan noindex: Google solo debe mostrar balitas de gas, diésel, gasolina y triciclos.
+ */
+export const NO_INDEXAR = { index: false, follow: true } as const;
 
 /** Datos estructurados de la empresa (schema.org) para Google. */
 export const ORGANIZACION_JSONLD = {
@@ -28,7 +24,7 @@ export const ORGANIZACION_JSONLD = {
   url: SITIO,
   logo: `${SITIO}/icon-512.png`,
   description:
-    'Balitas de gas, diésel y gasolina en Cuba, tienda online y envíos a Cuba desde Estados Unidos. Recogida en La Habana y entrega en toda la isla.',
+    'Compras desde Estados Unidos y se entrega en Cuba: balitas de gas, diésel, gasolina y triciclos.',
   telephone: '+1-656-224-8018',
   areaServed: [{ '@type': 'Country', name: 'Cuba' }, { '@type': 'Country', name: 'United States' }],
   address: {
