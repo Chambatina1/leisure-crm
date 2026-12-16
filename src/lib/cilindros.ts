@@ -1,4 +1,5 @@
-import { textoPunto, type PuntoRecogida } from '@/lib/puntos-gas';
+import { textoPunto, esBalitaGas, type PuntoRecogida } from '@/lib/puntos-gas';
+import { itemsDeMetadata } from '@/lib/existencia';
 // ============================================================
 // Reservas de cilindros de gas (recogida en el punto de gas que elige el cliente)
 // ------------------------------------------------------------
@@ -194,22 +195,96 @@ const td = 'padding:8px;border-bottom:1px solid #e5e7eb';
 const th = 'padding:8px';
 
 /** HTML del informe diario (correo de las 8 PM e impresión): una lista por punto de recogida. */
-/** Por punto: balitas vendidas en este cierre (a repartir) y las que quedan ahora en el punto. */
-export function resumenPorPunto(reservas: Reserva[], puntos: PuntoRecogida[]) {
+/** Nombre corto de una balita para el informe: "Con entrega de vacío", "Sin entrega de vacío"... */
+export function nombreCortoBalita(nombre: string): string {
+  const t = nombre.replace(/^\s*(CILINDRO|BALITA)(\s+(LLENO|DE GAS|GLP))*\s*/i, '').replace(/\s+/g, ' ').trim() || nombre.trim();
+  const m = t.toLowerCase();
+  return m.charAt(0).toUpperCase() + m.slice(1);
+}
+
+/** Nombres cortos de todas las balitas (también las desactivadas, para ventas antiguas). */
+export async function nombresBalitas(): Promise<Map<number, string>> {
+  const prods = await db.tiendaProduct.findMany({ select: { id: true, nombre: true }, orderBy: { orden: 'asc' } });
+  return new Map(prods.filter((p) => esBalitaGas(p.nombre)).map((p) => [p.id, nombreCortoBalita(p.nombre)]));
+}
+
+export type BalitasDeCompra = { id: number | null; qty: number }[];
+
+/**
+ * Qué balitas lleva una compra. Sale de `items` ("id:cant"); si la compra es antigua y no
+ * lo guardó, se asume la única balita del punto. Si no se puede saber, id = null.
+ */
+export function balitasDeCompra(r: Pick<Reserva, 'items' | 'cantidad' | 'puntoId'>, puntos: PuntoRecogida[], nombres?: Map<number, string>): BalitasDeCompra {
+  const items = itemsDeMetadata(r.items).filter((i) => !nombres || nombres.has(i.id));
+  if (items.length) return items.map((i) => ({ id: i.id, qty: i.qty }));
+  const p = puntos.find((x) => x.id === r.puntoId);
+  const unica = Array.isArray(p?.productos) && p!.productos!.length === 1 ? p!.productos![0] : null;
+  return [{ id: unica, qty: r.cantidad }];
+}
+
+const nombreDe = (id: number | null, nombres?: Map<number, string>) =>
+  id === null ? 'Balita sin detalle' : nombres?.get(id) ?? `Balita #${id}`;
+
+/** "3 con entrega de vacío + 1 sin entrega de vacío" (o "4 balitas" si solo hay un tipo sin nombre). */
+export function textoPorBalita(filas: { balita: string; vendidas: number }[]): string {
+  const con = filas.filter((f) => f.vendidas > 0);
+  if (!con.length) return '0 balitas';
+  return con.map((f) => `${f.vendidas} ${f.balita.toLowerCase()}`).join(' + ');
+}
+
+export interface ResumenPunto {
+  punto: string;
+  vendidas: number;
+  quedan: number | null;
+  // Cada balita del punto por separado (con vacío, sin vacío...)
+  porBalita: { id: number | null; balita: string; vendidas: number; quedan: number | null }[];
+}
+
+/**
+ * Por punto: balitas vendidas en este cierre (a repartir) y las que quedan ahora en el punto,
+ * separadas por tipo de balita (cada una tiene su propia cantidad en el punto).
+ */
+export function resumenPorPunto(reservas: Reserva[], puntos: PuntoRecogida[], nombres?: Map<number, string>): ResumenPunto[] {
   const confirmadas = reservas.filter((r) => r.estado === 'pagada' || r.estado === 'entregada');
-  const filas: { punto: string; vendidas: number; quedan: number | null }[] = puntos.map((p) => ({
-    punto: textoPunto(p),
-    vendidas: confirmadas.filter((r) => r.puntoId === p.id).reduce((s, r) => s + r.cantidad, 0),
-    quedan: typeof p.existencia === 'number' ? p.existencia : null,
-  }));
-  const otras = confirmadas.filter((r) => !puntos.some((p) => p.id === r.puntoId)).reduce((s, r) => s + r.cantidad, 0);
-  if (otras) filas.push({ punto: 'Otro / sin punto', vendidas: otras, quedan: null });
+  const filas: ResumenPunto[] = puntos.map((p) => {
+    const vendidasPor = new Map<number | null, number>();
+    for (const r of confirmadas.filter((r) => r.puntoId === p.id))
+      for (const b of balitasDeCompra(r, puntos, nombres)) vendidasPor.set(b.id, (vendidasPor.get(b.id) || 0) + b.qty);
+    const ids: (number | null)[] = [...(p.productos ?? [])];
+    for (const id of vendidasPor.keys()) if (!ids.includes(id)) ids.push(id);
+    const quedanDe = (id: number | null): number | null => {
+      if (id === null) return null;
+      const v = p.existencias?.[String(id)];
+      if (typeof v === 'number') return v;
+      // Punto de una sola balita: su número es el de esa balita
+      if ((p.productos?.length ?? 0) <= 1 && typeof p.existencia === 'number') return p.existencia;
+      return null;
+    };
+    return {
+      punto: textoPunto(p),
+      vendidas: [...vendidasPor.values()].reduce((s, n) => s + n, 0),
+      quedan: typeof p.existencia === 'number' ? p.existencia : null,
+      porBalita: ids.map((id) => ({ id, balita: nombreDe(id, nombres), vendidas: vendidasPor.get(id) || 0, quedan: quedanDe(id) })),
+    };
+  });
+  const otras = confirmadas.filter((r) => !puntos.some((p) => p.id === r.puntoId));
+  if (otras.length) {
+    const vendidasPor = new Map<number | null, number>();
+    for (const r of otras) for (const b of balitasDeCompra(r, puntos, nombres)) vendidasPor.set(b.id, (vendidasPor.get(b.id) || 0) + b.qty);
+    filas.push({
+      punto: 'Otro / sin punto',
+      vendidas: otras.reduce((s, r) => s + r.cantidad, 0),
+      quedan: null,
+      porBalita: [...vendidasPor].map(([id, n]) => ({ id, balita: nombreDe(id, nombres), vendidas: n, quedan: null })),
+    });
+  }
   return filas;
 }
 
 export interface OpcionesInforme {
   titulo?: string; // p. ej. "Resumen actualizado 9:00 AM"
   disponibles?: { nombre: string; quedan: number | null }[]; // balitas a la venta ahora, por producto
+  balitas?: Map<number, string>; // nombres cortos de las balitas (ver nombresBalitas)
 }
 
 export function informeHtml(
@@ -226,8 +301,20 @@ export function informeHtml(
   const grupos = new Map<string, Reserva[]>();
   for (const r of confirmadas) grupos.set(lugarDe(r), [...(grupos.get(lugarDe(r)) || []), r]);
 
+  const nombres = opciones.balitas;
+  const balitasTexto = (r: Reserva) =>
+    balitasDeCompra(r, puntos, nombres)
+      .map((b) => `${b.qty} × ${esc(nombreDe(b.id, nombres))}`)
+      .join('<br>');
+  const porBalitaDe = (lista: Reserva[]) => {
+    const m = new Map<string, number>();
+    for (const r of lista) for (const b of balitasDeCompra(r, puntos, nombres)) m.set(nombreDe(b.id, nombres), (m.get(nombreDe(b.id, nombres)) || 0) + b.qty);
+    return [...m].map(([balita, vendidas]) => ({ balita, vendidas }));
+  };
+
   const tablaPunto = ([punto, lista]: [string, Reserva[]]) => {
     const n = lista.reduce((s, r) => s + r.cantidad, 0);
+    const desglose = porBalitaDe(lista);
     const filas = lista
       .map(
         (r, i) => `<tr>
@@ -236,6 +323,7 @@ export function informeHtml(
         <td style="${td};font-family:monospace">${esc(r.carnetRecoge)}</td>
         <td style="${td};font-family:monospace;font-size:16px"><b>${esc(r.pin || '')}</b></td>
         <td style="${td};text-align:center">${r.cantidad}</td>
+        <td style="${td}">${balitasTexto(r)}</td>
         <td style="${td};font-family:monospace">${esc(r.numero)}</td>
         <td style="${td}">${esc(r.telefonoRecoge || r.telefonoComprador)}</td>
         <td style="${td}">${r.estado === 'entregada' ? 'Entregado' : ''}</td>
@@ -243,26 +331,36 @@ export function informeHtml(
       )
       .join('');
     return `
-    <h3 style="color:#071a46;margin:24px 0 6px">${esc(punto)} · ${n} balita(s)</h3>
+    <h3 style="color:#071a46;margin:24px 0 6px">${esc(punto)} · ${n} balita(s)${desglose.length > 1 || (desglose[0] && desglose[0].balita !== 'Balita sin detalle') ? `: ${esc(textoPorBalita(desglose))}` : ''}</h3>
     <table style="width:100%;border-collapse:collapse;font-size:14px">
       <thead><tr style="background:#071a46;color:#fff;text-align:left">
         <th style="${th}">#</th><th style="${th}">Nombre y apellidos</th><th style="${th}">Carnet</th><th style="${th}">PIN</th>
-        <th style="${th}">Cant.</th><th style="${th}">Compra</th><th style="${th}">Teléfono</th><th style="${th}">Firma / entregado</th>
+        <th style="${th}">Cant.</th><th style="${th}">Balita</th><th style="${th}">Compra</th><th style="${th}">Teléfono</th><th style="${th}">Firma / entregado</th>
       </tr></thead><tbody>${filas}</tbody></table>`;
   };
 
-  const resumen = puntos.length ? resumenPorPunto(reservas, puntos) : [];
+  const resumen = puntos.length ? resumenPorPunto(reservas, puntos, nombres) : [];
+  const cifra = (n: number | null) => (n === null ? 'Sin cantidad asignada' : String(n));
+  // Una fila por cada balita de cada punto (con vacío y sin vacío por separado, nunca sumadas)
+  const filasResumen = resumen
+    .map((f) => {
+      const tipos = f.porBalita.length ? f.porBalita : [{ id: null, balita: '—', vendidas: f.vendidas, quedan: f.quedan }];
+      return tipos
+        .map(
+          (b, i) => `<tr>${i === 0 ? `<td style="${td};vertical-align:top" rowspan="${tipos.length}"><b>${esc(f.punto)}</b></td>` : ''}
+          <td style="${td}">${esc(b.balita)}</td>
+          <td style="${td};text-align:center;font-size:16px"><b>${b.vendidas}</b></td>
+          <td style="${td};text-align:center;font-size:16px"><b>${cifra(b.quedan)}</b></td></tr>`
+        )
+        .join('');
+    })
+    .join('');
   const tablaResumen = resumen.length
-    ? `<h3 style="color:#071a46;margin:20px 0 6px">Balitas por punto de venta</h3>
+    ? `<h3 style="color:#071a46;margin:20px 0 6px">Balitas vendidas por punto y por tipo</h3>
     <table style="width:100%;border-collapse:collapse;font-size:14px">
       <thead><tr style="background:#123d83;color:#fff;text-align:left">
-        <th style="${th}">Punto</th><th style="${th}">Vendidas (a repartir)</th><th style="${th}">Disponibles ahora en el punto</th>
-      </tr></thead><tbody>${resumen
-        .map(
-          (f) => `<tr><td style="${td}"><b>${esc(f.punto)}</b></td><td style="${td};text-align:center;font-size:16px"><b>${f.vendidas}</b></td>
-          <td style="${td};text-align:center;font-size:16px"><b>${f.quedan === null ? 'Sin cantidad asignada' : f.quedan}</b></td></tr>`
-        )
-        .join('')}</tbody></table>`
+        <th style="${th}">Punto</th><th style="${th}">Balita</th><th style="${th}">Vendidas (a repartir)</th><th style="${th}">Disponibles ahora en el punto</th>
+      </tr></thead><tbody>${filasResumen}</tbody></table>`
     : '';
 
   const disp = opciones.disponibles || [];

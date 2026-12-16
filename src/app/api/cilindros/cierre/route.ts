@@ -6,7 +6,7 @@ import { enviarCorreo } from '@/lib/mailer';
 import { leerPuntosDisponibles } from '@/lib/puntos-recogida';
 import { existenciasDisponibles } from '@/lib/existencia';
 import { esBalitaGas } from '@/lib/puntos-gas';
-import { ahoraEnCuba, HORA_CIERRE, reservasDelLote, informeHtml, fechaLarga, pedidosDelDia, ZELLE_DESTINO, diaRecogida, resumenPorPunto } from '@/lib/cilindros';
+import { ahoraEnCuba, HORA_CIERRE, reservasDelLote, informeHtml, fechaLarga, pedidosDelDia, ZELLE_DESTINO, diaRecogida, resumenPorPunto, nombresBalitas, balitasDeCompra, textoPorBalita } from '@/lib/cilindros';
 
 // ═══════════════════════════════════════════════════════════════
 // POST /api/cilindros/cierre — cierre diario de ventas de cilindros
@@ -82,6 +82,7 @@ export async function POST(request: NextRequest) {
     const stock = await existenciasDisponibles(cilindros.map((c) => c.id));
     const disponibles = cilindros.map((c) => ({ nombre: c.nombre, quedan: stock.get(c.id) ?? null }));
     const titulo = manana ? `Resumen actualizado 9:00 AM · ${fechaLarga(dia)}` : undefined;
+    const nombres = await nombresBalitas();
     const para = await destinatarios();
     if (para.length === 0) {
       console.error('[cierre cilindros] No hay correo de destino (REPORTE_CILINDROS_EMAIL)');
@@ -104,18 +105,29 @@ export async function POST(request: NextRequest) {
     try {
       for (const g of grupos) {
         const cil = g.reservas.reduce((s, r) => s + r.cantidad, 0);
+        // Asunto con cada balita por separado: "3 con entrega de vacío + 1 sin entrega de vacío"
+        const porTipo = new Map<string, number>();
+        for (const r of g.reservas)
+          for (const b of balitasDeCompra(r, puntos, nombres)) {
+            const n = b.id === null ? 'sin detalle' : nombres.get(b.id) ?? 'sin detalle';
+            porTipo.set(n, (porTipo.get(n) || 0) + b.qty);
+          }
+        const textoBalitas = cil ? textoPorBalita([...porTipo].map(([balita, vendidas]) => ({ balita, vendidas }))) : '0 balitas';
         const tituloGrupo = `${titulo ?? `Cierre 8:00 PM · ${fechaLarga(lote)}`} · ${g.nombre}`;
         await enviarCorreo({
           to: para.join(', '),
-          subject: `${tipo} · ${g.nombre} · ${cil} balitas${g.pedidos.length ? ` · ${g.pedidos.length} pedidos de tienda` : ''} — ${fechaLarga(lote)}`,
-          html: informeHtml(lote, g.reservas, g.pedidos, g.puntos, { titulo: tituloGrupo, disponibles: g.disponibles }),
+          subject: `${tipo} · ${g.nombre} · ${textoBalitas}${g.pedidos.length ? ` · ${g.pedidos.length} pedidos de tienda` : ''} — ${fechaLarga(lote)}`,
+          html: informeHtml(lote, g.reservas, g.pedidos, g.puntos, { titulo: tituloGrupo, disponibles: g.disponibles, balitas: nombres }),
           text: [
             `${g.nombre} — listado de recogida de balitas — ${lote} (se entregan a partir del ${diaRecogida(lote)})`,
-            ...resumenPorPunto(g.reservas, g.puntos).map((f) => `${f.punto}: vendidas ${f.vendidas} (a repartir) · disponibles ahora ${f.quedan ?? 'sin cantidad asignada'}`),
+            ...resumenPorPunto(g.reservas, g.puntos, nombres).flatMap((f) => [
+              `${f.punto}:`,
+              ...f.porBalita.map((b) => `  · ${b.balita}: vendidas ${b.vendidas} (a repartir) · disponibles ahora ${b.quedan ?? 'sin cantidad asignada'}`),
+            ]),
             ...(g.disponibles ?? []).map((d) => `Disponible en la tienda · ${d.nombre}: ${d.quedan ?? 'sin límite'}`),
             '',
             ...g.reservas.map(
-              (r, i) => `${i + 1}. ${r.puntoRecogida || ''} · Recoge: ${r.nombreRecoge} · Carnet ${r.carnetRecoge} · PIN ${r.pin || ''} · ${r.cantidad} cil. · ${r.numero} · Comprador: ${r.nombreComprador} (${r.telefonoComprador}) · $${r.montoUsd.toFixed(2)}`
+              (r, i) => `${i + 1}. ${r.puntoRecogida || ''} · Recoge: ${r.nombreRecoge} · Carnet ${r.carnetRecoge} · PIN ${r.pin || ''} · ${balitasDeCompra(r, puntos, nombres).map((b) => `${b.qty} ${b.id === null ? 'cil.' : (nombres.get(b.id) ?? 'cil.').toLowerCase()}`).join(' + ')} · ${r.numero} · Comprador: ${r.nombreComprador} (${r.telefonoComprador}) · $${r.montoUsd.toFixed(2)}`
             ),
           ].join('\n'),
         });
